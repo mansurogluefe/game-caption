@@ -168,7 +168,7 @@ internal fun TvButton(label: String, action: () -> Unit, modifier: Modifier = Mo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TvStyleControls(style: CaptionStyle, change: (CaptionStyle) -> Unit) {
+internal fun TvStyleControls(style: CaptionStyle, change: (CaptionStyle) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TvButton("Klasik", { change(CaptionStyle.classic) })
         TvButton("Yüksek kontrast", { change(CaptionStyle.contrast) })

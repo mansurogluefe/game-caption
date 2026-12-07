@@ -22,6 +22,7 @@ import com.gamecaption.shared.TvUpdateFinish
 import com.gamecaption.shared.TvUpdateOffer
 import com.gamecaption.shared.TvUpdateStatus
 import com.gamecaption.shared.TvUpdateSupport
+import com.gamecaption.shared.TvRegions
 import java.io.File
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -47,6 +48,7 @@ internal class TvLink(context: Context) {
     val paired = MutableStateFlow(false)
     val style = MutableStateFlow(CaptionStyle.classic)
     val supportsTvUpdate = MutableStateFlow(false)
+    val tvRegions = MutableStateFlow<TvRegions?>(null)
     private var updateReplies: Channel<String>? = null
     private var supportsV2 = false
     private val pending = ArrayDeque<NsdServiceInfo>()
@@ -151,6 +153,7 @@ internal class TvLink(context: Context) {
                             style.value = message.style.safe()
                         }
                         TvUpdateSupport -> if (paired.value) supportsTvUpdate.value = true
+                        is TvRegions -> if (paired.value && message.valid()) tvRegions.value = message
                         is TvUpdateStatus -> updateReplies?.trySend(message.stage)
                         else -> Unit
                     }
@@ -172,6 +175,7 @@ internal class TvLink(context: Context) {
                     socket = null
                     paired.value = false
                     supportsTvUpdate.value = false
+                    tvRegions.value = null
                     updateReplies?.close()
                     status.value = label
                 }
@@ -184,6 +188,7 @@ internal class TvLink(context: Context) {
         socket = null
         paired.value = false
         supportsTvUpdate.value = false
+        tvRegions.value = null
         updateReplies?.close()
         supportsV2 = false
         status.value = "Bağlı değil"
@@ -197,6 +202,12 @@ internal class TvLink(context: Context) {
 
     fun send(message: Message) {
         if (paired.value && (message !is TranslatedRegions || supportsV2)) socket?.send(Protocol.encode(message))
+    }
+
+    fun setTvRegions(value: TvRegions) {
+        if (!value.valid() || tvRegions.value == null) return
+        tvRegions.value = value
+        send(value)
     }
 
     suspend fun pushUpdate(update: AppUpdate, file: File) {

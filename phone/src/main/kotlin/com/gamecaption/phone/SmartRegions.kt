@@ -1,18 +1,14 @@
 package com.gamecaption.phone
 
 import android.content.Context
-import android.graphics.Bitmap
-import android.graphics.Color
 import android.graphics.Rect
 import com.gamecaption.shared.RegionBounds
-import com.gamecaption.shared.SIGNATURE_COLUMNS
-import com.gamecaption.shared.SIGNATURE_ROWS
+import com.gamecaption.shared.capturePixels
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import java.util.UUID
-import kotlin.math.roundToInt
 
 @Serializable
 internal enum class RegionMode(val label: String) { SUBTITLE("Altyazı"), IN_PLACE("Yerinde çeviri") }
@@ -80,23 +76,5 @@ internal class RegionStore(context: Context) {
     }
 }
 
-internal fun RegionBounds.pixels(width: Int, height: Int): Rect = Rect(
-    (left * width).roundToInt(), (top * height).roundToInt(),
-    (right * width).roundToInt(), (bottom * height).roundToInt(),
-)
-
-internal fun signature(bitmap: Bitmap, area: Rect): List<Int> {
-    if (area.width() < 2 || area.height() < 2) return emptyList()
-    return List(SIGNATURE_COLUMNS * SIGNATURE_ROWS) { index ->
-        val column = index % SIGNATURE_COLUMNS
-        val row = index / SIGNATURE_COLUMNS
-        var total = 0
-        for (dy in 0..2) for (dx in 0..2) {
-            val x = area.left + ((column * 3 + dx + .5f) * area.width() / (SIGNATURE_COLUMNS * 3)).toInt()
-            val y = area.top + ((row * 3 + dy + .5f) * area.height() / (SIGNATURE_ROWS * 3)).toInt()
-            val color = bitmap.getPixel(x, y)
-            total += (Color.red(color) * 54 + Color.green(color) * 183 + Color.blue(color) * 19) / 256
-        }
-        total / 9
-    }
-}
+internal fun RegionBounds.pixels(width: Int, height: Int, originX: Int = 0, originY: Int = 0): Rect =
+    capturePixels(width, height, originX, originY).let { Rect(it.left, it.top, it.right, it.bottom) }

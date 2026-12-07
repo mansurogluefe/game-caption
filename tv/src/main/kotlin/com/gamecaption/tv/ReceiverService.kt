@@ -63,14 +63,18 @@ internal class ReceiverService : Service() {
         val code = SecureRandom().nextInt(10_000).toString().padStart(4, '0')
         ReceiverState.code.value = code
         ReceiverState.loadStyle(this)
+        TvRegionState.load(this)
         server = CaptionServer(main, code, {
             ReceiverState.status.value = "Telefon bekleniyor"
             advertise()
         }, {
             ReceiverState.error.value = "TV alıcısı başlatılamadı. 8756 numaralı bağlantı noktasını kontrol edin."
             stopSelf()
-        }, { ReceiverState.changeStyle(this, it, notifyPhone = false) }, LanUpdate(this)).also { it.start() }
+        }, { ReceiverState.changeStyle(this, it, notifyPhone = false) }, LanUpdate(this), {
+            TvRegionState.set(this, it, notify = false)
+        }).also { it.start() }
         ReceiverState.styleChanged = { server?.publishStyle(it) }
+        TvRegionState.changed = { server?.publishRegions(it) }
         network.registerDefaultNetworkCallback(networkCallback)
         updateAddress()
         scope.launch {
@@ -198,6 +202,7 @@ internal class ReceiverService : Service() {
         network.unregisterNetworkCallback(networkCallback)
         registration?.let { runCatching { nsd.unregisterService(it) } }
         ReceiverState.styleChanged = null
+        TvRegionState.changed = null
         server?.shutDown()
         server = null
         ReceiverState.clear()

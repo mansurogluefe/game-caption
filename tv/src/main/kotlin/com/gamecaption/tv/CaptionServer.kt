@@ -18,6 +18,8 @@ import com.gamecaption.shared.TvUpdateFinish
 import com.gamecaption.shared.TvUpdateOffer
 import com.gamecaption.shared.TvUpdateStatus
 import com.gamecaption.shared.TvUpdateSupport
+import com.gamecaption.shared.TvRegions
+import com.gamecaption.shared.TvRegionReference
 import org.java_websocket.WebSocket
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.handshake.ClientHandshake
@@ -32,6 +34,7 @@ internal class CaptionServer(
     private val failed: () -> Unit,
     private val setStyle: (CaptionStyle) -> Unit,
     private val updates: LanUpdate,
+    private val setRegions: (TvRegions) -> Unit,
 ) : WebSocketServer(InetSocketAddress(DEFAULT_PORT), 2, listOf(captionDraft())) {
     @Volatile private var paired: WebSocket? = null
     private var version = 1
@@ -78,6 +81,7 @@ internal class CaptionServer(
                     connection.send(Protocol.encode(Paired))
                     publishStyle(ReceiverState.style.value)
                     if (version >= 3) connection.send(Protocol.encode(TvUpdateSupport))
+                    publishRegions(TvRegionState.config.value)
                     ReceiverState.status.value = "Telefon bağlandı"
                 }
                 return@post
@@ -87,6 +91,10 @@ internal class CaptionServer(
                 is FontSize -> setStyle(ReceiverState.style.value.copy(size = message.size))
                 is StyleMessage -> setStyle(message.style)
                 is TranslatedRegions -> ReceiverState.regions.value = message.safe()
+                is TvRegions -> if (version >= 4) setRegions(message)
+                is TvRegionReference -> if (version >= 4 && TvRegionState.config.value.regions.any { it.id == message.id }) {
+                    TvRegionState.reference.value = message.id
+                }
                 is TvUpdateOffer -> if (version >= 3) {
                     val accepted = updates.begin(message)
                     if (accepted) main.postDelayed(updateTimeout, 180_000)
@@ -127,6 +135,10 @@ internal class CaptionServer(
 
     fun publishStyle(style: CaptionStyle) {
         if (version >= 2) paired?.takeIf { it.isOpen }?.send(Protocol.encode(StyleMessage(style)))
+    }
+
+    fun publishRegions(regions: TvRegions) {
+        if (version >= 4) paired?.takeIf { it.isOpen }?.send(Protocol.encode(regions))
     }
 
     fun shutDown() {

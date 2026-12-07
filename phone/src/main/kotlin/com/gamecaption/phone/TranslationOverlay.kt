@@ -1,9 +1,7 @@
 package com.gamecaption.phone
 
 import android.content.Context
-import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.text.Layout
@@ -17,6 +15,11 @@ import com.gamecaption.shared.fitFontSize
 internal class TranslationOverlay(context: Context) : View(context) {
     private data class Item(val rect: Rect, val color: Int, val layout: StaticLayout)
     private val paint = Paint()
+    private val origin = IntArray(2)
+    private var originX = 0
+    private var originY = 0
+    private var captureWidth = 0
+    private var captureHeight = 0
     private var items = emptyList<Item>()
     var regions: TranslatedRegions? = null
         set(value) {
@@ -24,11 +27,15 @@ internal class TranslationOverlay(context: Context) : View(context) {
             rebuild()
         }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) = rebuild()
+    fun setCaptureSize(width: Int, height: Int) {
+        captureWidth = width
+        captureHeight = height
+        rebuild()
+    }
 
     private fun rebuild() {
         items = regions?.boxes.orEmpty().mapNotNull { box ->
-            val rect = box.area.pixels(width, height)
+            val rect = box.area.pixels(captureWidth, captureHeight, originX, originY)
             val textWidth = rect.width() - 4
             val textHeight = rect.height() - 4
             if (textWidth <= 0 || textHeight <= 0) return@mapNotNull null
@@ -46,6 +53,12 @@ internal class TranslationOverlay(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        getLocationOnScreen(origin)
+        if (origin[0] != originX || origin[1] != originY) {
+            originX = origin[0]
+            originY = origin[1]
+            rebuild()
+        }
         items.forEach { item ->
             paint.color = item.color
             canvas.drawRect(item.rect, paint)
@@ -56,23 +69,4 @@ internal class TranslationOverlay(context: Context) : View(context) {
             canvas.restore()
         }
     }
-}
-
-internal fun sampledColors(bitmap: Bitmap, rect: Rect): Pair<Int, Int> {
-    val samples = (0..5).flatMap { i ->
-        val x = rect.left + i * (rect.width() - 1) / 5
-        listOf(bitmap.getPixel(x, rect.top), bitmap.getPixel(x, rect.bottom - 1))
-    } + (1..4).flatMap { i ->
-        val y = rect.top + i * (rect.height() - 1) / 5
-        listOf(bitmap.getPixel(rect.left, y), bitmap.getPixel(rect.right - 1, y))
-    }
-    fun lum(color: Int) = (Color.red(color) * 54 + Color.green(color) * 183 + Color.blue(color) * 19) / 256
-    val background = samples.sortedBy(::lum)[samples.size / 2] or Color.BLACK
-    val middle = (1..7).flatMap { i ->
-        (1..7).map { j -> bitmap.getPixel(rect.left + i * (rect.width() - 1) / 8, rect.top + j * (rect.height() - 1) / 8) }
-    }.sortedBy { kotlin.math.abs(lum(it) - lum(background)) }
-    val sample = middle[middle.size * 9 / 10]
-    val foreground = if (kotlin.math.abs(lum(sample) - lum(background)) >= 100) sample or Color.BLACK
-    else if (lum(background) < 140) Color.WHITE else Color.BLACK
-    return foreground to background
 }

@@ -35,6 +35,7 @@ import com.gamecaption.shared.RegionBounds
 import com.gamecaption.shared.RegionMatcher
 import com.gamecaption.shared.RegionScore
 import com.gamecaption.shared.regionSimilarity
+import com.gamecaption.update.sampleRegionSignature
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -151,6 +152,7 @@ internal class ScreenCaptureService : Service() {
             current.surface = next.surface
         }
         oldReader?.close()
+        translationView?.setCaptureSize(width, height)
         page?.recycle()
         page = null
         next.setOnImageAvailableListener({ input ->
@@ -182,7 +184,7 @@ internal class ScreenCaptureService : Service() {
             pendingReference = null
             list.firstOrNull { it.id == id }?.let { selected ->
                 val rect = cropBounds(selected, image.width, image.height) ?: return@let
-                val points = signature(frame, rect)
+                val points = sampleRegionSignature(frame, rect)
                 if (points.isNotEmpty()) {
                     store.edit(id) { it.copy(reference = points) }
                     store.feedback.value = "Referans kaydedildi: ${selected.name}"
@@ -193,7 +195,7 @@ internal class ScreenCaptureService : Service() {
         if (automatic) {
             val scores = list.filter { it.reference.isNotEmpty() }.mapNotNull { item ->
                 val rect = cropBounds(item, image.width, image.height) ?: return@mapNotNull null
-                RegionScore(item.id, regionSimilarity(item.reference, signature(frame, rect)), item.threshold)
+                RegionScore(item.id, regionSimilarity(item.reference, sampleRegionSignature(frame, rect)), item.threshold)
             }
             val id = matcher.update(scores)
             setActive(list.firstOrNull { it.id == id } ?: baseline(list))

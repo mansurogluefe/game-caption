@@ -37,4 +37,15 @@ class ProtocolTest {
         val messages = listOf(TvUpdateSupport, TvUpdateOffer(update, 500_000), TvUpdateStatus("ready"), TvUpdateFinish)
         messages.forEach { assertEquals(it, Protocol.decode(Protocol.encode(it))) }
     }
+
+    @Test
+    fun tvRegionEditsKeepCoordinatesInBoundsAndRoundTrip() {
+        val settings = TvRegions.initial.add("Oyun telefonu")
+        val edited = settings.edit(checkNotNull(settings.current).adjust(dx = 1f, dh = -1f))
+        assertEquals(true, edited.valid())
+        assertEquals(1f, edited.current?.area?.right)
+        assertEquals(edited, Protocol.decode(Protocol.encode(edited)))
+        val reference = TvRegionReference(edited.selected)
+        assertEquals(reference, Protocol.decode(Protocol.encode(reference)))
+    }
 }

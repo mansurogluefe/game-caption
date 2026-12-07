@@ -1,21 +1,35 @@
 package com.gamecaption.tv
 
 import android.content.Context
+import android.content.Intent
+import android.app.Activity
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.media.projection.MediaProjectionConfig
+import android.media.projection.MediaProjectionManager
 import android.media.tv.TvContract
 import android.media.tv.TvInputInfo
 import android.media.tv.TvInputManager
 import android.media.tv.TvView
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.WindowManager
+import android.view.PixelCopy
+import android.view.SurfaceView
+import android.view.View
+import android.view.ViewGroup
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
@@ -27,20 +41,74 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.gamecaption.shared.TV_AUTO_REGION
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlin.coroutines.resume
 
 internal class HdmiActivity : ComponentActivity() {
+    private var mode by mutableStateOf(CaptureMode.OFF)
+    private var notice by mutableStateOf<String?>(null)
+    private val consent = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            val intent = Intent(this, HdmiCaptureService::class.java).putExtra(HdmiCaptureService.CONSENT, data)
+            HdmiCaptureService.failure.value = null
+            ContextCompat.startForegroundService(this, intent)
+            mode = CaptureMode.PROJECTION
+        } else notice = "Ekran paylaşımı onaylanmadı. TV görüntü kopyalamayı deneyebilirsiniz."
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        TvRegionState.load(this)
+        ContextCompat.startForegroundService(this, Intent(this, ReceiverService::class.java))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8BF2AC))) {
-                HdmiScreen { finish() }
+                HdmiScreen(this, mode, notice, ::requestCapture, ::pixelMode, ::stopCapture, ::finish)
             }
         }
     }
+
+    private fun requestCapture() {
+        notice = null
+        val manager = getSystemService(MediaProjectionManager::class.java)
+        val launched = runCatching {
+            consent.launch(if (Build.VERSION.SDK_INT >= 34)
+                manager.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+            else manager.createScreenCaptureIntent())
+        }.isSuccess
+        if (!launched) {
+            notice = "TV ekran paylaşım ekranı yok; görüntü kopyalama deneniyor."
+            pixelMode()
+        }
+    }
+
+    private fun pixelMode() {
+        stopService(Intent(this, HdmiCaptureService::class.java))
+        mode = CaptureMode.PIXEL
+    }
+
+    private fun stopCapture() {
+        stopService(Intent(this, HdmiCaptureService::class.java))
+        mode = CaptureMode.OFF
+        notice = null
+    }
+
+    override fun onDestroy() {
+        stopCapture()
+        super.onDestroy()
+    }
 }
+
+private enum class CaptureMode { OFF, PROJECTION, PIXEL }
 
 private data class HdmiInput(val id: String, val name: String, val state: Int) {
     val connected get() = state == TvInputManager.INPUT_STATE_CONNECTED
@@ -52,7 +120,8 @@ private data class HdmiInput(val id: String, val name: String, val state: Int) {
 }
 
 @Composable
-private fun HdmiScreen(back: () -> Unit) {
+private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String?, start: () -> Unit,
+    pixelMode: () -> Unit, stop: () -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val manager = remember { context.getSystemService(TvInputManager::class.java) }
     val prefs = remember { context.getSharedPreferences("receiver", Context.MODE_PRIVATE) }
@@ -67,6 +136,22 @@ private fun HdmiScreen(back: () -> Unit) {
     val regions by ReceiverState.regions.collectAsStateWithLifecycle()
     val focus = remember { FocusRequester() }
     var fallback by remember { mutableStateOf(false) }
+    var settings by remember { mutableStateOf(false) }
+    var menuVisible by remember { mutableStateOf(true) }
+    var suppressLayer by remember { mutableStateOf(false) }
+    var videoAvailable by remember { mutableStateOf(false) }
+    val config by TvRegionState.config.collectAsStateWithLifecycle()
+    val projection by HdmiCaptureService.active.collectAsStateWithLifecycle()
+    val projectionFailure by HdmiCaptureService.failure.collectAsStateWithLifecycle()
+    val translator = remember(mode != CaptureMode.OFF) {
+        if (mode != CaptureMode.OFF) HdmiTranslator(context.applicationContext) else null
+    }
+    DisposableEffect(translator) { onDispose { translator?.close() } }
+    val localCaption = translator?.subtitle?.collectAsStateWithLifecycle()?.value
+    val localBoxes = translator?.regions?.collectAsStateWithLifecycle()?.value
+    val localStatus = translator?.status?.collectAsStateWithLifecycle()?.value
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var captureStatus by remember { mutableStateOf<String?>(null) }
 
     fun refresh() {
         inputs = runCatching {
@@ -110,6 +195,7 @@ private fun HdmiScreen(back: () -> Unit) {
         if (view == null || current == null) return@LaunchedEffect
         error = null
         tuning = true
+        videoAvailable = false
         val tune = runCatching { view.tune(current, TvContract.buildChannelUriForPassthroughInput(current)) }
         if (tune.isSuccess) {
             delay(6000)
@@ -117,12 +203,69 @@ private fun HdmiScreen(back: () -> Unit) {
         } else error = "Bu TV HDMI görüntüsünü bu uygulamaya açmadı."
         if (error != null) tuning = false
     }
-    BackHandler(fallback || listOpen) {
+    LaunchedEffect(mode, translator, view, projection, projectionFailure, videoAvailable, listOpen, settings, fallback, menuVisible) {
+        if (mode == CaptureMode.PROJECTION && projectionFailure != null) {
+            captureStatus = projectionFailure
+            pixelMode()
+            return@LaunchedEffect
+        }
+        val worker = translator ?: return@LaunchedEffect
+        val video = view ?: return@LaunchedEffect
+        if (!videoAvailable || listOpen || settings || fallback || menuVisible ||
+            (mode == CaptureMode.PROJECTION && projection == null)) return@LaunchedEffect
+        worker.reset()
+        var unavailable = 0
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            while (true) {
+                if (worker.wantsFrame()) {
+                    val surface = video.videoSurface()
+                    val needsCleanWindow = mode == CaptureMode.PROJECTION || surface == null
+                    val bitmap = try {
+                        if (needsCleanWindow) {
+                            projection?.drain()
+                            suppressLayer = true
+                            delay(130)
+                        }
+                        when (mode) {
+                            CaptureMode.PROJECTION -> projection?.frame()
+                            CaptureMode.PIXEL -> copyVideo(activity.window, video, surface) {
+                                suppressLayer = true
+                                delay(130)
+                            }
+                            CaptureMode.OFF -> null
+                        }
+                    } finally {
+                        suppressLayer = false
+                    }
+                    if (bitmap == null || !bitmap.hasVideo()) {
+                        bitmap?.recycle()
+                        if (++unavailable >= 3) {
+                            worker.reset()
+                            captureStatus = if (mode == CaptureMode.PROJECTION) "Ekran paylaşımı görüntü vermedi; PixelCopy deneniyor."
+                                else "HDMI görüntüsü OCR için kopyalanamadı veya ekran karanlık."
+                            if (mode == CaptureMode.PROJECTION) {
+                                pixelMode()
+                                return@repeatOnLifecycle
+                            }
+                        }
+                    } else {
+                        unavailable = 0
+                        captureStatus = if (mode == CaptureMode.PROJECTION) "Kaynak: ekran paylaşımı" else "Kaynak: PixelCopy"
+                        worker.offer(bitmap)
+                    }
+                }
+                delay(500)
+            }
+        }
+    }
+    BackHandler(fallback || listOpen || settings || (!menuVisible && current != null)) {
         when {
             fallback -> fallback = false
+            settings -> settings = false
             current != null -> listOpen = false
             else -> back()
         }
+        if (!fallback && !listOpen) menuVisible = true
     }
     Box(Modifier.fillMaxSize().background(Color(0xFF101817))) {
         if (!fallback && current != null && !listOpen) {
@@ -134,11 +277,14 @@ private fun HdmiScreen(back: () -> Unit) {
                                 if (inputId != selected) return
                                 error = null
                                 tuning = false
+                                videoAvailable = true
                             }
                             override fun onVideoUnavailable(inputId: String, reason: Int) {
                                 if (inputId != selected || reason == TvInputManager.VIDEO_UNAVAILABLE_REASON_TUNING) return
                                 error = "HDMI görüntüsü kullanılamıyor. Giriş sinyalini veya TV desteğini kontrol edin."
                                 tuning = false
+                                videoAvailable = false
+                                menuVisible = true
                             }
                             override fun onConnectionFailed(inputId: String) = failed(inputId)
                             override fun onDisconnected(inputId: String) = failed(inputId)
@@ -146,11 +292,15 @@ private fun HdmiScreen(back: () -> Unit) {
                                 if (inputId != selected) return
                                 error = "Bu HDMI içeriği TV tarafından kısıtlandı."
                                 tuning = false
+                                videoAvailable = false
+                                menuVisible = true
                             }
                             private fun failed(inputId: String) {
                                 if (inputId != selected) return
                                 error = "Bu TV HDMI girişini Game Caption’a açmadı."
                                 tuning = false
+                                videoAvailable = false
+                                menuVisible = true
                             }
                         })
                         tv = this
@@ -160,14 +310,25 @@ private fun HdmiScreen(back: () -> Unit) {
                 onRelease = { it.setCallback(null); it.reset(); if (tv === it) tv = null },
             )
         }
-        if (fallback || (current != null && !listOpen)) {
-            CaptionLayer(caption?.translated ?: if (fallback && regions?.boxes.isNullOrEmpty()) "Altyazı bekleniyor" else null,
-                style, regions, Modifier.fillMaxSize())
+        if (!suppressLayer && (fallback || (current != null && !listOpen))) {
+            val chosenCaption = if (mode == CaptureMode.OFF || fallback) caption?.translated else localCaption
+            val chosenBoxes = if (mode == CaptureMode.OFF || fallback) regions else localBoxes
+            CaptionLayer(chosenCaption ?: if (fallback && chosenBoxes?.boxes.isNullOrEmpty()) "Altyazı bekleniyor" else null,
+                style, chosenBoxes, Modifier.fillMaxSize())
+        }
+        if (settings && !fallback && !listOpen) {
+            config.current?.area?.let { area ->
+                BoxWithConstraints(Modifier.fillMaxSize()) {
+                    Box(Modifier.offset(maxWidth * area.left, maxHeight * area.top)
+                        .size(maxWidth * (area.right - area.left), maxHeight * (area.bottom - area.top))
+                        .border(3.dp, Color(0xFF84F4A8)))
+                }
+            }
         }
         if (fallback) {
             Text("Geri: HDMI seçenekleri", Modifier.padding(32.dp), color = Color.White)
-        } else {
-            LaunchedEffect(current, listOpen, error) { focus.requestFocus() }
+        } else if (menuVisible || listOpen || current == null) {
+            LaunchedEffect(current, listOpen, error, menuVisible) { focus.requestFocus() }
             Column(Modifier.safeDrawingPadding().padding(30.dp).verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (listOpen || current == null) {
@@ -185,6 +346,27 @@ private fun HdmiScreen(back: () -> Unit) {
                     TvButton("Geri dön", back)
                 } else {
                     TvButton("HDMI girişi seç", { listOpen = true }, Modifier.focusRequester(focus))
+                    if (videoAvailable) {
+                        if (mode == CaptureMode.OFF) {
+                            TvButton("TV’de çevir: ekran paylaşımı", start)
+                            TvButton("TV’de çevir: PixelCopy", { pixelMode(); menuVisible = false })
+                        } else {
+                            TvButton("Oyuna dön", { settings = false; menuVisible = false })
+                            TvButton("TV çevirisini durdur", stop)
+                        }
+                        TvButton(if (settings) "Bölge ayarlarını kapat" else "TV bölge ve altyazı ayarları",
+                            { settings = !settings })
+                        if (settings) {
+                            HdmiRegionControls(config, { TvRegionState.set(context, it) }) {
+                                TvRegionState.reference.value = it
+                                settings = false
+                                menuVisible = false
+                                if (mode == CaptureMode.OFF) pixelMode()
+                            }
+                            TvStyleControls(style) { ReceiverState.changeStyle(context, it) }
+                        }
+                    }
+                    listOfNotNull(notice, localStatus, captureStatus).forEach { Text(it, color = Color.White) }
                     if (tuning) Text("HDMI görüntüsü bekleniyor…", color = Color.White)
                     error?.let {
                         Text(it, color = Color.White)
@@ -195,4 +377,77 @@ private fun HdmiScreen(back: () -> Unit) {
             }
         }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HdmiRegionControls(config: com.gamecaption.shared.TvRegions,
+    change: (com.gamecaption.shared.TvRegions) -> Unit, reference: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvButton("Otomatik", { change(config.copy(selected = TV_AUTO_REGION)) })
+        config.regions.forEach { region -> TvButton(region.name, { change(config.copy(selected = region.id)) }) }
+        if (config.regions.size < 6) TvButton("Bölge ekle", {
+            change(config.add(if (config.regions.size == 1) "Oyun telefonu" else "Bölge ${config.regions.size + 1}"))
+        })
+    }
+    config.current?.let { region ->
+        Text("${region.name} · ${if (region.inPlace) "Yerinde" else "Altyazı"} · Eşik %${(region.threshold * 100).toInt()}",
+            color = Color.White)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TvButton("Sol", { change(config.edit(region.adjust(dx = -.03f))) })
+            TvButton("Sağ", { change(config.edit(region.adjust(dx = .03f))) })
+            TvButton("Yukarı", { change(config.edit(region.adjust(dy = -.03f))) })
+            TvButton("Aşağı", { change(config.edit(region.adjust(dy = .03f))) })
+            TvButton("Genişlik −", { change(config.edit(region.adjust(dw = -.03f))) })
+            TvButton("Genişlik +", { change(config.edit(region.adjust(dw = .03f))) })
+            TvButton("Yükseklik −", { change(config.edit(region.adjust(dh = -.03f))) })
+            TvButton("Yükseklik +", { change(config.edit(region.adjust(dh = .03f))) })
+            TvButton("Türü değiştir", { change(config.edit(region.copy(inPlace = !region.inPlace))) })
+            TvButton("Eşik −", { change(config.edit(region.copy(threshold = (region.threshold - .03f).coerceAtLeast(.5f)))) })
+            TvButton("Eşik +", { change(config.edit(region.copy(threshold = (region.threshold + .03f).coerceAtMost(1f)))) })
+            TvButton("Referans al", { reference(region.id) })
+        }
+    }
+}
+
+private fun View.videoSurface(): SurfaceView? {
+    if (this is SurfaceView && holder.surface.isValid) return this
+    if (this is ViewGroup) for (i in 0 until childCount) getChildAt(i).videoSurface()?.let { return it }
+    return null
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+private suspend fun copyVideo(window: android.view.Window, view: View, surface: SurfaceView?,
+    hide: suspend () -> Unit): Bitmap? {
+    val width = minOf(view.width, 960)
+    if (width < 2 || view.height < 2) return null
+    val height = (width.toLong() * view.height / view.width).toInt().coerceAtLeast(2)
+    suspend fun copy(request: (Bitmap, PixelCopy.OnPixelCopyFinishedListener, Handler) -> Unit): Bitmap? =
+        suspendCancellableCoroutine { continuation ->
+            val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            try {
+                request(bitmap, PixelCopy.OnPixelCopyFinishedListener { result ->
+                    if (result == PixelCopy.SUCCESS && continuation.isActive) {
+                        continuation.resume(bitmap) { bitmap.recycle() }
+                    } else {
+                        bitmap.recycle()
+                        if (continuation.isActive) continuation.resume(null)
+                    }
+                }, Handler(Looper.getMainLooper()))
+            } catch (_: RuntimeException) {
+                bitmap.recycle()
+                continuation.resume(null)
+            }
+        }
+    if (surface != null) {
+        val bitmap = copy { image, callback, handler -> PixelCopy.request(surface, image, callback, handler) }
+        if (bitmap?.hasVideo() == true) return bitmap
+        bitmap?.recycle()
+    }
+    if (Build.VERSION.SDK_INT < 26) return null
+    hide()
+    val pos = IntArray(2)
+    view.getLocationInWindow(pos)
+    val crop = Rect(pos[0], pos[1], pos[0] + view.width, pos[1] + view.height)
+    return copy { image, callback, handler -> PixelCopy.request(window, crop, image, callback, handler) }
 }

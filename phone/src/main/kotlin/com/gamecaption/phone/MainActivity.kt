@@ -35,6 +35,8 @@ import com.gamecaption.shared.captionForegrounds
 import com.gamecaption.shared.captionBackgrounds
 import com.gamecaption.shared.MAX_FONT_SIZE
 import com.gamecaption.shared.MIN_FONT_SIZE
+import com.gamecaption.shared.TV_AUTO_REGION
+import com.gamecaption.shared.TvRegionReference
 import com.gamecaption.update.UpdatePrompt
 import com.gamecaption.update.UpdateFiles
 import kotlinx.coroutines.CancellationException
@@ -223,8 +225,59 @@ private fun GameCaptionHome(engine: CaptionEngine, screen: () -> Unit, camera: (
             Text("Okuma hızı: ${(speechRate * 100).roundToInt()}%")
             Slider(speechRate, { engine.speechRate.value = it }, valueRange = 0.5f..1.5f, steps = 9)
             PhoneStyleControls(style, engine.tv::setStyle)
+            RemoteTvRegions(engine.tv)
             TvUpdateButton(engine.tv)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RemoteTvRegions(link: TvLink) {
+    val received by link.tvRegions.collectAsStateWithLifecycle()
+    val config = received ?: return
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    OutlinedButton(onClick = { expanded = !expanded }) {
+        Text(if (expanded) "TV bölgelerini kapat" else "TV HDMI bölgeleri")
+    }
+    if (!expanded) return
+    var name by rememberSaveable { mutableStateOf("") }
+    Text("Bu ayarlar telefondaki yakalama alanını değil, TV’de çalışan HDMI çevirisini değiştirir.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(config.selected == TV_AUTO_REGION, { link.setTvRegions(config.copy(selected = TV_AUTO_REGION)) }, { Text("Otomatik") })
+        config.regions.forEach { region ->
+            FilterChip(config.selected == region.id, { link.setTvRegions(config.copy(selected = region.id)) }, { Text(region.name) })
+        }
+    }
+    if (config.regions.size < 6) {
+        OutlinedTextField(name, { name = it.take(24) }, singleLine = true, label = { Text("TV bölgesinin adı") })
+        OutlinedButton(enabled = name.isNotBlank(), onClick = {
+            link.setTvRegions(config.add(name))
+            name = ""
+        }) { Text("TV bölgesi ekle") }
+    }
+    config.current?.let { region ->
+        val area = region.area
+        fun value(value: Float) = (value * 100).roundToInt()
+        StyleSlider("TV yatay konum (%)", value(area.left), 0..(100 - value(area.right - area.left)).coerceAtLeast(1)) {
+            link.setTvRegions(config.edit(region.adjust(dx = it / 100f - area.left)))
+        }
+        StyleSlider("TV dikey konum (%)", value(area.top), 0..(100 - value(area.bottom - area.top)).coerceAtLeast(1)) {
+            link.setTvRegions(config.edit(region.adjust(dy = it / 100f - area.top)))
+        }
+        StyleSlider("TV genişlik (%)", value(area.right - area.left), 6..100) {
+            link.setTvRegions(config.edit(region.adjust(dw = it / 100f - (area.right - area.left))))
+        }
+        StyleSlider("TV yükseklik (%)", value(area.bottom - area.top), 6..100) {
+            link.setTvRegions(config.edit(region.adjust(dh = it / 100f - (area.bottom - area.top))))
+        }
+        StyleSlider("TV eşleşme eşiği (%)", value(region.threshold), 50..100) {
+            link.setTvRegions(config.edit(region.copy(threshold = it / 100f)))
+        }
+        OutlinedButton(onClick = { link.setTvRegions(config.edit(region.copy(inPlace = !region.inPlace))) }) {
+            Text(if (region.inPlace) "Yerinde çeviri · Türü değiştir" else "Altyazı · Türü değiştir")
+        }
+        OutlinedButton(onClick = { link.send(TvRegionReference(region.id)) }) { Text("TV’den referans al") }
     }
 }
 

@@ -1,9 +1,17 @@
 package com.gamecaption.shared
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 const val SIGNATURE_COLUMNS = 12
 const val SIGNATURE_ROWS = 8
+
+data class PixelBounds(val left: Int, val top: Int, val right: Int, val bottom: Int)
+
+fun RegionBounds.capturePixels(width: Int, height: Int, originX: Int = 0, originY: Int = 0) = PixelBounds(
+    (left * width).roundToInt() - originX, (top * height).roundToInt() - originY,
+    (right * width).roundToInt() - originX, (bottom * height).roundToInt() - originY,
+)
 
 fun regionSimilarity(reference: List<Int>, frame: List<Int>): Float {
     val count = SIGNATURE_COLUMNS * SIGNATURE_ROWS

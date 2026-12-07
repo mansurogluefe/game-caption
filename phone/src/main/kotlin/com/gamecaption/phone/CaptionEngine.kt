@@ -14,12 +14,8 @@ import com.gamecaption.shared.RegionBounds
 import com.gamecaption.shared.SubtitleFilter
 import com.gamecaption.shared.TranslatedBox
 import com.gamecaption.shared.TranslatedRegions
-import com.google.mlkit.nl.translate.TranslateLanguage
-import com.google.mlkit.nl.translate.Translation
-import com.google.mlkit.nl.translate.TranslatorOptions
-import com.google.mlkit.vision.common.InputImage
-import com.google.mlkit.vision.text.TextRecognition
-import com.google.mlkit.vision.text.latin.TextRecognizerOptions
+import com.gamecaption.update.OnDeviceText
+import com.gamecaption.update.sampledColors
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.util.Locale
 import java.util.UUID
@@ -40,11 +36,7 @@ internal class CaptionEngine(context: Context) {
     val error = MutableStateFlow<String?>(null)
     val speech = MutableStateFlow(false)
     val speechRate = MutableStateFlow(1f)
-    private val recognizer = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-    private val translator = Translation.getClient(
-        TranslatorOptions.Builder().setSourceLanguage(TranslateLanguage.ENGLISH)
-            .setTargetLanguage(TranslateLanguage.TURKISH).build(),
-    )
+    private val text = OnDeviceText()
     private var filter = SubtitleFilter()
     private var generation = 0L
     private var busy = false
@@ -52,7 +44,6 @@ internal class CaptionEngine(context: Context) {
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val expire = Runnable { clearCaption() }
-    private val translations = android.util.LruCache<String, String>(128)
     private var previousBlocks: List<Block> = emptyList()
     private var emptyFrames = 0
 
@@ -62,7 +53,7 @@ internal class CaptionEngine(context: Context) {
     fun prepareModel() {
         if (model.value == ModelState.DOWNLOADING || model.value == ModelState.READY) return
         model.value = ModelState.DOWNLOADING
-        translator.downloadModelIfNeeded()
+        text.prepare()
             .addOnSuccessListener(main) { model.value = ModelState.READY }
             .addOnFailureListener(main) { model.value = ModelState.ERROR }
     }
@@ -93,7 +84,7 @@ internal class CaptionEngine(context: Context) {
         val bitmap = frame() ?: return
         busy = true
         val token = generation
-        recognizer.process(InputImage.fromBitmap(bitmap, 0)).addOnCompleteListener(main) { task ->
+        text.recognize(bitmap).addOnCompleteListener(main) { task ->
             if (token != generation || !task.isSuccessful) {
                 bitmap.recycle()
                 if (token == generation && !task.isSuccessful) error.value = "Ekrandaki metin okunamadı."
@@ -164,28 +155,21 @@ internal class CaptionEngine(context: Context) {
                 return
             }
             val block = blocks[index]
-            val cached = translations[block.text]
             fun append(translated: String) {
                 output.add(TranslatedBox(block.area, translated.take(240), block.foreground, block.background))
             }
-            if (cached != null) {
-                append(cached)
-                next(index + 1)
-            } else {
-                translator.translate(block.text).addOnCompleteListener(main) { task ->
+            text.translate(block.text, main).addOnCompleteListener(main) { task ->
                     if (token == generation && task.isSuccessful) {
-                        translations.put(block.text, task.result)
                         append(task.result)
                     } else if (token == generation) error.value = "Bazı kutular çevrilemedi. Yeniden deneniyor."
                     next(index + 1)
-                }
             }
         }
         next(0)
     }
 
     private fun translate(original: String, token: Long) {
-        translator.translate(original).addOnCompleteListener(main) { task ->
+        text.translate(original, main).addOnCompleteListener(main) { task ->
             busy = false
             if (token != generation) return@addOnCompleteListener
             if (!task.isSuccessful) {

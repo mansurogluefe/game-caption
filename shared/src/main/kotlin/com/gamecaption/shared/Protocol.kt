@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
 
 const val SERVICE_TYPE = "_gamecaption._tcp."
 const val DEFAULT_PORT = 8756
-const val PROTOCOL_VERSION = 3
+const val PROTOCOL_VERSION = 4
 const val LAN_UPDATE_CHUNK = 4096
 const val MIN_FONT_SIZE = 18
 const val MAX_FONT_SIZE = 64

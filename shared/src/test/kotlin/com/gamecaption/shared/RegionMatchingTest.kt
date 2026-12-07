@@ -7,6 +7,13 @@ import kotlin.test.assertTrue
 
 class RegionMatchingTest {
     @Test
+    fun projectsCaptureCoordinatesIntoAnInsetOverlayWindow() {
+        val area = RegionBounds(.55f, .45f, .85f, .55f)
+        assertEquals(PixelBounds(594, 1053, 918, 1287), area.capturePixels(1080, 2340))
+        assertEquals(PixelBounds(570, 917, 894, 1151), area.capturePixels(1080, 2340, 24, 136))
+    }
+
+    @Test
     fun matchesSimilarStructureButRejectsDifferentLayout() {
         val reference = List(SIGNATURE_COLUMNS * SIGNATURE_ROWS) { if (it % SIGNATURE_COLUMNS < 6) 220 else 20 }
         assertEquals(1f, regionSimilarity(reference, reference))
