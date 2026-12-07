@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     kotlin("android")
     kotlin("plugin.compose")
+    kotlin("plugin.serialization")
 }
 
 android {
@@ -11,10 +12,22 @@ android {
         applicationId = "com.gamecaption.phone"
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = providers.gradleProperty("APP_VERSION_CODE").get().toInt()
+        versionName = providers.gradleProperty("APP_VERSION_NAME").get()
+        buildConfigField("String", "UPDATE_MANIFEST_URL", "\"${providers.gradleProperty("UPDATE_MANIFEST_URL").get()}\"")
     }
-    buildFeatures { compose = true }
+    buildFeatures { compose = true; buildConfig = true }
+    sourceSets["main"].java.srcDir("../shared/src/android/kotlin")
+    val releaseStore = System.getenv("GAME_CAPTION_KEYSTORE")
+    if (releaseStore != null) {
+        signingConfigs.create("stableRelease") {
+            storeFile = file(releaseStore)
+            storePassword = System.getenv("GAME_CAPTION_KEY_PASSWORD")
+            keyAlias = "game-caption"
+            keyPassword = storePassword
+        }
+        buildTypes["release"].signingConfig = signingConfigs.getByName("stableRelease")
+    }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17

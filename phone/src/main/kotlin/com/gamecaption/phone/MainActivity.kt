@@ -24,13 +24,23 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gamecaption.shared.DEFAULT_PORT
+import com.gamecaption.shared.CaptionStyle
+import com.gamecaption.shared.captionForegrounds
+import com.gamecaption.shared.captionBackgrounds
 import com.gamecaption.shared.MAX_FONT_SIZE
 import com.gamecaption.shared.MIN_FONT_SIZE
+import com.gamecaption.update.UpdatePrompt
+import com.gamecaption.update.UpdateFiles
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -65,6 +75,7 @@ class MainActivity : ComponentActivity() {
             )) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     GameCaptionHome(engine, ::startScreen, ::requestCamera, ::stopCapture)
+                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.VERSION_CODE, tv = false)
                 }
             }
         }
@@ -134,11 +145,12 @@ private fun GameCaptionHome(engine: CaptionEngine, screen: () -> Unit, camera: (
     val receivers by engine.tv.receivers.collectAsStateWithLifecycle()
     val paired by engine.tv.paired.collectAsStateWithLifecycle()
     val status by engine.tv.status.collectAsStateWithLifecycle()
-    val font by engine.tv.fontSize.collectAsStateWithLifecycle()
+    val style by engine.tv.style.collectAsStateWithLifecycle()
     var address by rememberSaveable { mutableStateOf("") }
     var code by rememberSaveable { mutableStateOf("") }
     var port by rememberSaveable { mutableIntStateOf(DEFAULT_PORT) }
     var settingsOpen by remember { mutableStateOf(false) }
+    var regionsOpen by rememberSaveable { mutableStateOf(false) }
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -157,6 +169,8 @@ private fun GameCaptionHome(engine: CaptionEngine, screen: () -> Unit, camera: (
             Source.CAMERA -> CameraCapture(engine)
             Source.NONE -> Unit
         }
+        OutlinedButton(onClick = { regionsOpen = !regionsOpen }) { Text(if (regionsOpen) "Bölgeleri kapat" else "Akıllı bölgeler") }
+        if (regionsOpen) SmartRegionControls(engine.regionStore)
         when (model) {
             ModelState.WAITING -> Text("İlk kullanımda çeviri modeli indirilir.")
             ModelState.DOWNLOADING -> Row(
@@ -197,6 +211,7 @@ private fun GameCaptionHome(engine: CaptionEngine, screen: () -> Unit, camera: (
             if (paired) {
                 OutlinedButton(onClick = engine.tv::disconnect) { Text("Bağlantıyı kes") }
                 OutlinedButton(onClick = { engine.publish("The game is ready.", "Oyun hazır.") }) { Text("Test altyazısı gönder") }
+                OutlinedButton(onClick = engine::sendRegionSample) { Text("Test kutularını gönder") }
             } else Button(onClick = { engine.tv.connect(address, port, code) }) { Text("TV’ye bağlan") }
         }
         OutlinedButton(onClick = { settingsOpen = !settingsOpen }) { Text(if (settingsOpen) "Ayarları kapat" else "Ayarlar") }
@@ -207,8 +222,127 @@ private fun GameCaptionHome(engine: CaptionEngine, screen: () -> Unit, camera: (
             }
             Text("Okuma hızı: ${(speechRate * 100).roundToInt()}%")
             Slider(speechRate, { engine.speechRate.value = it }, valueRange = 0.5f..1.5f, steps = 9)
-            Text("TV yazı boyutu: $font sp")
-            Slider(font.toFloat(), { engine.tv.setFontSize(it.roundToInt()) }, valueRange = MIN_FONT_SIZE.toFloat()..MAX_FONT_SIZE.toFloat())
+            PhoneStyleControls(style, engine.tv::setStyle)
+            TvUpdateButton(engine.tv)
+        }
+    }
+}
+
+@Composable
+private fun TvUpdateButton(link: TvLink) {
+    val available by link.supportsTvUpdate.collectAsStateWithLifecycle()
+    val url = BuildConfig.UPDATE_MANIFEST_URL
+    if (!available || url.contains("/OWNER/REPOSITORY/")) return
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    var status by remember { mutableStateOf<String?>(null) }
+    OutlinedButton(enabled = !sending, onClick = {
+        sending = true
+        status = "TV güncellemesi hazırlanıyor…"
+        scope.launch {
+            try {
+                val update = withContext(Dispatchers.IO) { UpdateFiles.manifest(url).tv }
+                val file = withContext(Dispatchers.IO) { UpdateFiles.download(context, update) }
+                try {
+                    link.pushUpdate(update, file)
+                    status = "APK TV’ye gönderildi. Kurulumu TV’den onaylayın."
+                } finally {
+                    file.delete()
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                status = "TV güncellemesi gönderilemedi. TV güncel olabilir veya bağlantı kesilmiş olabilir."
+            } finally {
+                sending = false
+            }
+        }
+    }) { Text("TV güncellemesini gönder") }
+    status?.let { Text(it) }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SmartRegionControls(store: RegionStore) {
+    val regions by store.regions.collectAsStateWithLifecycle()
+    val selected by store.selection.collectAsStateWithLifecycle()
+    val active by store.activeName.collectAsStateWithLifecycle()
+    val feedback by store.feedback.collectAsStateWithLifecycle()
+    var name by rememberSaveable { mutableStateOf("") }
+    Text("Ekran yakalamada bir bölge seçin. Oyuna geçip yeşil kutuyu yerleştirin. Otomatik tanıma için oyun ekranı açıkken “Referans al”a dokunun.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected == RegionStore.AUTO, { store.select(RegionStore.AUTO) }, { Text("Otomatik") })
+        for (item in regions) {
+            FilterChip(selected == item.id, { store.select(item.id) }, { Text(item.name) })
+        }
+    }
+    active?.let { Text("Etkin bölge: $it") }
+    feedback?.let { Text(it) }
+    regions.firstOrNull { it.id == selected }?.let { item ->
+        Text("Çeviri türü: ${item.mode.label}")
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(onClick = {
+                store.edit(item.id) { it.copy(mode = if (it.mode == RegionMode.SUBTITLE) RegionMode.IN_PLACE else RegionMode.SUBTITLE) }
+            }) { Text("Türü değiştir") }
+            if (item.reference.isNotEmpty()) OutlinedButton(onClick = {
+                store.edit(item.id) { it.copy(reference = emptyList()) }
+            }) { Text("Referansı sil") }
+            if (regions.size > 1) OutlinedButton(onClick = { store.delete(item.id) }) { Text("Bölgeyi sil") }
+        }
+        Text(if (item.reference.isEmpty()) "Referans yok" else "Referans hazır")
+        StyleSlider("Eşleşme eşiği (%)", (item.threshold * 100).roundToInt(), 70..99) { threshold ->
+            store.edit(item.id) { it.copy(threshold = threshold / 100f) }
+        }
+    }
+    if (store.canAdd) {
+        OutlinedTextField(name, { name = it.take(32) }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Yeni bölgenin adı") }, placeholder = { Text("Örn. Oyun telefonu") })
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(enabled = name.isNotBlank(), onClick = { store.add(name, RegionMode.SUBTITLE); name = "" }) {
+                Text("Altyazı bölgesi ekle")
+            }
+            OutlinedButton(enabled = name.isNotBlank(), onClick = { store.add(name, RegionMode.IN_PLACE); name = "" }) {
+                Text("Yerinde çeviri bölgesi ekle")
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PhoneStyleControls(style: CaptionStyle, change: (CaptionStyle) -> Unit) {
+    Text("TV altyazı görünümü", style = MaterialTheme.typography.titleMedium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedButton(onClick = { change(CaptionStyle.classic) }) { Text("Klasik") }
+        OutlinedButton(onClick = { change(CaptionStyle.contrast) }) { Text("Yüksek kontrast") }
+        OutlinedButton(onClick = { change(CaptionStyle.compact) }) { Text("Kompakt") }
+        OutlinedButton(onClick = { change(style.copy(y = 5)) }) { Text("Üst") }
+        OutlinedButton(onClick = { change(style.copy(y = 95)) }) { Text("Alt") }
+    }
+    StyleSlider("Yazı boyutu", style.size, MIN_FONT_SIZE..MAX_FONT_SIZE) { change(style.copy(size = it)) }
+    StyleSlider("Yatay konum (X)", style.x, 0..100) { change(style.copy(x = it)) }
+    StyleSlider("Dikey konum (Y)", style.y, 0..100) { change(style.copy(y = it)) }
+    StyleSlider("Arka plan opaklığı (%)", style.opacity, 0..100) { change(style.copy(opacity = it)) }
+    StyleSlider("En fazla genişlik (%)", style.width, 25..100) { change(style.copy(width = it)) }
+    StyleSlider("Köşe yuvarlaklığı", style.radius, 0..32) { change(style.copy(radius = it)) }
+    ColorChoices("Yazı rengi", captionForegrounds, style.foreground) { change(style.copy(foreground = it)) }
+    ColorChoices("Arka plan rengi", captionBackgrounds, style.background) { change(style.copy(background = it)) }
+}
+
+@Composable
+private fun StyleSlider(label: String, value: Int, range: IntRange, change: (Int) -> Unit) {
+    Text("$label: $value")
+    Slider(value.toFloat(), { change(it.roundToInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ColorChoices(label: String, choices: List<Pair<String, Int>>, current: Int, change: (Int) -> Unit) {
+    Text(label)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { (name, color) ->
+            FilterChip(selected = current == color, onClick = { change(color) }, label = { Text(name) })
         }
     }
 }

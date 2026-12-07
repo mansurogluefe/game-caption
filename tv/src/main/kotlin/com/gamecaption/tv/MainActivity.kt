@@ -22,16 +22,19 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.gamecaption.shared.DEFAULT_PORT
+import com.gamecaption.shared.CaptionStyle
+import com.gamecaption.shared.captionForegrounds
+import com.gamecaption.shared.captionBackgrounds
 import com.gamecaption.shared.MAX_FONT_SIZE
 import com.gamecaption.shared.MIN_FONT_SIZE
+import com.gamecaption.update.UpdatePrompt
 import kotlin.math.roundToInt
 
 class MainActivity : ComponentActivity() {
@@ -50,6 +53,11 @@ class MainActivity : ComponentActivity() {
             )) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     ReceiverHome(::toggleOverlay, ::startReceiver, ::stopReceiver)
+                    val update by ReceiverState.update.collectAsStateWithLifecycle()
+                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.VERSION_CODE, tv = true, local = update) {
+                        update?.file?.delete()
+                        if (ReceiverState.update.value == update) ReceiverState.update.value = null
+                    }
                 }
             }
         }
@@ -83,14 +91,14 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun ReceiverHome(toggleOverlay: () -> Unit, startReceiver: () -> Unit, stopReceiver: () -> Unit) {
+internal fun ReceiverHome(toggleOverlay: () -> Unit, startReceiver: () -> Unit, stopReceiver: () -> Unit) {
     val caption by ReceiverState.caption.collectAsStateWithLifecycle()
     val code by ReceiverState.code.collectAsStateWithLifecycle()
     val ip by ReceiverState.address.collectAsStateWithLifecycle()
     val status by ReceiverState.status.collectAsStateWithLifecycle()
-    val size by ReceiverState.fontSize.collectAsStateWithLifecycle()
-    val opacity by ReceiverState.opacity.collectAsStateWithLifecycle()
-    val position by ReceiverState.position.collectAsStateWithLifecycle()
+    val style by ReceiverState.style.collectAsStateWithLifecycle()
+    val regions by ReceiverState.regions.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val overlay by ReceiverState.overlay.collectAsStateWithLifecycle()
     val error by ReceiverState.error.collectAsStateWithLifecycle()
     var fullscreen by rememberSaveable { mutableStateOf(false) }
@@ -101,14 +109,8 @@ private fun ReceiverHome(toggleOverlay: () -> Unit, startReceiver: () -> Unit, s
     if (fullscreen) {
         Box(Modifier.fillMaxSize().padding(36.dp)) {
             Text("Geri: Eşleştirme ekranı", style = MaterialTheme.typography.labelMedium, color = Color.LightGray)
-            Subtitle(
-                caption?.translated ?: "Altyazı bekleniyor", size, opacity,
-                Modifier.align(when (position) {
-                    CaptionPosition.TOP -> Alignment.TopCenter
-                    CaptionPosition.CENTER -> Alignment.Center
-                    CaptionPosition.BOTTOM -> Alignment.BottomCenter
-                }).padding(top = 36.dp),
-            )
+            CaptionLayer(caption?.translated ?: if (regions?.boxes.isNullOrEmpty()) "Altyazı bekleniyor" else null,
+                style, regions, Modifier.fillMaxSize())
         }
     } else {
         LaunchedEffect(Unit) { first.requestFocus() }
@@ -134,31 +136,26 @@ private fun ReceiverHome(toggleOverlay: () -> Unit, startReceiver: () -> Unit, s
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TvButton("Tam ekran altyazı", { fullscreen = true }, Modifier.focusRequester(first))
+                TvButton("HDMI modu", { context.startActivity(Intent(context, HdmiActivity::class.java)) })
                 if (code != "----") TvButton(if (overlay) "Üst katmanı kapat" else "Üst katmanı aç", toggleOverlay)
                 TvButton(if (settings) "Ayarları kapat" else "Görünüm ayarları", { settings = !settings })
                 if (code == "----") TvButton("Alıcıyı başlat", startReceiver)
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (settings) {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    TvButton("Konum: ${position.label}", { ReceiverState.position.value = position.next() })
-                    TvButton("Yazıyı küçült · $size", { ReceiverState.fontSize.value = (size - 4).coerceAtLeast(MIN_FONT_SIZE) })
-                    TvButton("Yazıyı büyüt", { ReceiverState.fontSize.value = (size + 4).coerceAtMost(MAX_FONT_SIZE) })
-                    TvButton("Arka plan: %${(opacity * 100).roundToInt()}", {
-                        ReceiverState.opacity.value = if (opacity >= 1f) .2f else (opacity + .2f).coerceAtMost(1f)
-                    })
-                    if (code != "----") TvButton("Alıcıyı durdur", stopReceiver)
-                }
+                CaptionLayer(caption?.translated ?: "Canlı görünüm önizlemesi",
+                    style, null, Modifier.fillMaxWidth().height(120.dp))
+                TvStyleControls(style) { ReceiverState.changeStyle(context, it) }
+                if (code != "----") TvButton("Alıcıyı durdur", stopReceiver)
             }
-            Box(Modifier.fillMaxWidth().padding(top = 6.dp), contentAlignment = Alignment.Center) {
-                Subtitle(caption?.translated ?: "Türkçe altyazı burada görünecek", size, opacity)
-            }
+            if (!settings) CaptionLayer(caption?.translated ?: "Türkçe altyazı burada görünecek",
+                style, regions, Modifier.fillMaxWidth().height(96.dp))
         }
     }
 }
 
 @Composable
-private fun TvButton(label: String, action: () -> Unit, modifier: Modifier = Modifier) {
+internal fun TvButton(label: String, action: () -> Unit, modifier: Modifier = Modifier) {
     var focused by remember { mutableStateOf(false) }
     Button(
         onClick = action, modifier = modifier.onFocusChanged { focused = it.isFocused },
@@ -169,13 +166,38 @@ private fun TvButton(label: String, action: () -> Unit, modifier: Modifier = Mod
     ) { Text(label) }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun Subtitle(text: String, size: Int, opacity: Float, modifier: Modifier = Modifier) {
-    Surface(modifier, color = Color.Black.copy(alpha = opacity), shape = MaterialTheme.shapes.medium) {
-        Text(
-            text, Modifier.padding(horizontal = 24.dp, vertical = 12.dp), color = Color.White,
-            fontSize = size.sp, lineHeight = (size * 1.25f).sp, fontWeight = FontWeight.SemiBold,
-            textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis,
-        )
+private fun TvStyleControls(style: CaptionStyle, change: (CaptionStyle) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvButton("Klasik", { change(CaptionStyle.classic) })
+        TvButton("Yüksek kontrast", { change(CaptionStyle.contrast) })
+        TvButton("Kompakt", { change(CaptionStyle.compact) })
+        TvButton("Üst", { change(style.copy(y = 5)) })
+        TvButton("Alt", { change(style.copy(y = 95)) })
+    }
+    TvStep("Yazı boyutu", style.size, 4, MIN_FONT_SIZE..MAX_FONT_SIZE) { change(style.copy(size = it)) }
+    TvStep("Yatay konum", style.x, 5, 0..100) { change(style.copy(x = it)) }
+    TvStep("Dikey konum", style.y, 5, 0..100) { change(style.copy(y = it)) }
+    TvStep("Arka plan opaklığı", style.opacity, 10, 0..100) { change(style.copy(opacity = it)) }
+    TvStep("En fazla genişlik", style.width, 5, 25..100) { change(style.copy(width = it)) }
+    TvStep("Köşe yuvarlaklığı", style.radius, 4, 0..32) { change(style.copy(radius = it)) }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TvButton("Yazı: ${colorName(captionForegrounds, style.foreground)}",
+            { change(style.copy(foreground = nextColor(captionForegrounds, style.foreground))) })
+        TvButton("Arka plan: ${colorName(captionBackgrounds, style.background)}",
+            { change(style.copy(background = nextColor(captionBackgrounds, style.background))) })
     }
 }
+
+@Composable
+private fun TvStep(label: String, value: Int, step: Int, range: IntRange, change: (Int) -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("$label: $value", Modifier.width(170.dp))
+        TvButton("− $label", { change((value - step).coerceIn(range)) })
+        TvButton("+ $label", { change((value + step).coerceIn(range)) })
+    }
+}
+
+private fun colorName(colors: List<Pair<String, Int>>, value: Int) = colors.firstOrNull { it.second == value }?.first ?: "Özel"
+private fun nextColor(colors: List<Pair<String, Int>>, value: Int) = colors[(colors.indexOfFirst { it.second == value } + 1) % colors.size].second

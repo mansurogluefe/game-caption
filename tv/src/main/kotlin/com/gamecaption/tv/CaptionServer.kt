@@ -8,26 +8,39 @@ import com.gamecaption.shared.Clear
 import com.gamecaption.shared.DEFAULT_PORT
 import com.gamecaption.shared.FontSize
 import com.gamecaption.shared.Hello
-import com.gamecaption.shared.MAX_FONT_SIZE
-import com.gamecaption.shared.MIN_FONT_SIZE
+import com.gamecaption.shared.CaptionStyle
+import com.gamecaption.shared.StyleMessage
+import com.gamecaption.shared.TranslatedRegions
 import com.gamecaption.shared.Paired
 import com.gamecaption.shared.Ping
 import com.gamecaption.shared.Protocol
+import com.gamecaption.shared.TvUpdateFinish
+import com.gamecaption.shared.TvUpdateOffer
+import com.gamecaption.shared.TvUpdateStatus
+import com.gamecaption.shared.TvUpdateSupport
 import org.java_websocket.WebSocket
 import org.java_websocket.drafts.Draft_6455
 import org.java_websocket.handshake.ClientHandshake
 import org.java_websocket.server.WebSocketServer
 import java.net.InetSocketAddress
+import java.nio.ByteBuffer
 
 internal class CaptionServer(
     private val main: Handler,
     private val code: String,
     private val started: () -> Unit,
     private val failed: () -> Unit,
+    private val setStyle: (CaptionStyle) -> Unit,
+    private val updates: LanUpdate,
 ) : WebSocketServer(InetSocketAddress(DEFAULT_PORT), 2, listOf(captionDraft())) {
-    private var paired: WebSocket? = null
+    @Volatile private var paired: WebSocket? = null
+    private var version = 1
+    private var closed = false
     private var failures = 0
     private var windowStart = SystemClock.elapsedRealtime()
+    private val updateTimeout = Runnable {
+        if (updates.abort()) paired?.takeIf { it.isOpen }?.let { updateReply(it, "rejected") }
+    }
 
     init {
         setReuseAddr(true)
@@ -48,7 +61,7 @@ internal class CaptionServer(
     override fun onMessage(connection: WebSocket, text: String) {
         val message = runCatching { Protocol.decode(text) }.getOrNull()
         main.post {
-            if (!connection.isOpen) return@post
+            if (closed || !connection.isOpen) return@post
             if (paired !== connection) {
                 val now = SystemClock.elapsedRealtime()
                 if (now - windowStart >= 60_000) {
@@ -60,30 +73,68 @@ internal class CaptionServer(
                     connection.close(1008, "Pairing rejected")
                 } else {
                     paired = connection
+                    version = message.version
                     failures = 0
                     connection.send(Protocol.encode(Paired))
+                    publishStyle(ReceiverState.style.value)
+                    if (version >= 3) connection.send(Protocol.encode(TvUpdateSupport))
                     ReceiverState.status.value = "Telefon bağlandı"
                 }
                 return@post
             }
             when (message) {
                 is CaptionMessage -> ReceiverState.caption.value = message
-                is FontSize -> ReceiverState.fontSize.value = message.size.coerceIn(MIN_FONT_SIZE, MAX_FONT_SIZE)
-                Clear -> ReceiverState.caption.value = null
+                is FontSize -> setStyle(ReceiverState.style.value.copy(size = message.size))
+                is StyleMessage -> setStyle(message.style)
+                is TranslatedRegions -> ReceiverState.regions.value = message.safe()
+                is TvUpdateOffer -> if (version >= 3) {
+                    val accepted = updates.begin(message)
+                    if (accepted) main.postDelayed(updateTimeout, 180_000)
+                    updateReply(connection, if (accepted) "ready" else "rejected")
+                }
+                TvUpdateFinish -> if (version >= 3) {
+                    main.removeCallbacks(updateTimeout)
+                    val update = updates.finish()
+                    if (update != null) ReceiverState.update.value = update
+                    updateReply(connection, if (update != null) "received" else "rejected")
+                }
+                Clear -> ReceiverState.clear()
                 Ping -> connection.send(Protocol.encode(Ping))
                 else -> Unit
             }
         }
     }
 
+    override fun onMessage(connection: WebSocket, bytes: ByteBuffer) {
+        if (paired === connection && !updates.chunk(bytes)) connection.close(1008, "Invalid update stream")
+    }
+
+    private fun updateReply(connection: WebSocket, stage: String) {
+        connection.send(Protocol.encode(TvUpdateStatus(stage)))
+    }
+
     override fun onClose(connection: WebSocket, code: Int, reason: String, remote: Boolean) {
         main.post {
-            if (paired === connection) {
+            if (!closed && paired === connection) {
+                main.removeCallbacks(updateTimeout)
+                updates.abort()
                 paired = null
-                ReceiverState.caption.value = null
+                ReceiverState.clear()
                 ReceiverState.status.value = "Telefon bekleniyor"
             }
         }
+    }
+
+    fun publishStyle(style: CaptionStyle) {
+        if (version >= 2) paired?.takeIf { it.isOpen }?.send(Protocol.encode(StyleMessage(style)))
+    }
+
+    fun shutDown() {
+        closed = true
+        paired = null
+        main.removeCallbacks(updateTimeout)
+        updates.abort()
+        Thread { runCatching { stop(500) } }.start()
     }
 
     override fun onError(connection: WebSocket?, error: Exception) {

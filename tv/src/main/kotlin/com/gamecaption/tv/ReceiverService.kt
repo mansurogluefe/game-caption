@@ -6,7 +6,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
-import android.graphics.Color
 import android.graphics.PixelFormat
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -24,6 +23,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.TextView
 import com.gamecaption.shared.DEFAULT_PORT
+import com.gamecaption.shared.CaptionStyle
 import com.gamecaption.shared.SERVICE_TYPE
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,19 +62,20 @@ internal class ReceiverService : Service() {
         ReceiverState.status.value = "Alıcı başlatılıyor…"
         val code = SecureRandom().nextInt(10_000).toString().padStart(4, '0')
         ReceiverState.code.value = code
+        ReceiverState.loadStyle(this)
         server = CaptionServer(main, code, {
             ReceiverState.status.value = "Telefon bekleniyor"
             advertise()
         }, {
             ReceiverState.error.value = "TV alıcısı başlatılamadı. 8756 numaralı bağlantı noktasını kontrol edin."
             stopSelf()
-        }).also { it.start() }
+        }, { ReceiverState.changeStyle(this, it, notifyPhone = false) }, LanUpdate(this)).also { it.start() }
+        ReceiverState.styleChanged = { server?.publishStyle(it) }
         network.registerDefaultNetworkCallback(networkCallback)
         updateAddress()
         scope.launch {
-            combine(ReceiverState.overlay, ReceiverState.caption, ReceiverState.fontSize,
-                ReceiverState.opacity, ReceiverState.position) { shown, caption, size, opacity, position ->
-                Overlay(shown, caption?.translated, size, opacity, position)
+            combine(ReceiverState.overlay, ReceiverState.caption, ReceiverState.style) { shown, caption, style ->
+                Overlay(shown, caption?.translated, style)
             }.collect(::drawOverlay)
         }
     }
@@ -111,7 +112,7 @@ internal class ReceiverService : Service() {
     }
 
     private data class Overlay(
-        val shown: Boolean, val text: String?, val size: Int, val opacity: Float, val position: CaptionPosition,
+        val shown: Boolean, val text: String?, val style: CaptionStyle,
     )
 
     @Suppress("DEPRECATION")
@@ -132,27 +133,31 @@ internal class ReceiverService : Service() {
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
             PixelFormat.TRANSLUCENT,
         ).apply { overlayParams = this }
-        params.gravity = Gravity.CENTER_HORIZONTAL or when (state.position) {
-            CaptionPosition.BOTTOM -> Gravity.BOTTOM
-            CaptionPosition.CENTER -> Gravity.CENTER_VERTICAL
-            CaptionPosition.TOP -> Gravity.TOP
-        }
-        params.y = if (state.position == CaptionPosition.CENTER) 0 else dp(36)
+        params.gravity = Gravity.TOP or Gravity.LEFT
+        @Suppress("DEPRECATION")
+        val bounds = if (Build.VERSION.SDK_INT >= 30) windows.currentWindowMetrics.bounds else
+            android.graphics.Rect(0, 0, resources.displayMetrics.widthPixels, resources.displayMetrics.heightPixels)
         val bar = overlayView ?: TextView(this).apply {
             setPadding(dp(24), dp(12), dp(24), dp(12))
-            setTextColor(Color.WHITE)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            maxWidth = (resources.displayMetrics.widthPixels * .88f).roundToInt()
             maxLines = 3
             ellipsize = android.text.TextUtils.TruncateAt.END
         }
         bar.text = state.text
-        bar.textSize = state.size.toFloat()
+        bar.maxWidth = bounds.width() * state.style.width / 100
+        bar.textSize = state.style.size.toFloat()
+        bar.setTextColor(state.style.foreground)
         bar.background = GradientDrawable().apply {
-            cornerRadius = dp(12).toFloat()
-            setColor(Color.argb((state.opacity * 255).roundToInt(), 0, 0, 0))
+            cornerRadius = dp(state.style.radius).toFloat()
+            setColor((state.style.background and 0x00FFFFFF) or ((state.style.opacity * 255 / 100) shl 24))
         }
+        bar.measure(
+            View.MeasureSpec.makeMeasureSpec(bar.maxWidth, View.MeasureSpec.AT_MOST),
+            View.MeasureSpec.makeMeasureSpec(bounds.height(), View.MeasureSpec.AT_MOST),
+        )
+        params.x = (bounds.width() - bar.measuredWidth) * state.style.x / 100
+        params.y = (bounds.height() - bar.measuredHeight) * state.style.y / 100
         bar.visibility = View.VISIBLE
         try {
             if (overlayView == null) {
@@ -192,9 +197,10 @@ internal class ReceiverService : Service() {
         removeOverlay()
         network.unregisterNetworkCallback(networkCallback)
         registration?.let { runCatching { nsd.unregisterService(it) } }
-        server?.let { current -> Thread { current.stop(500) }.start() }
+        ReceiverState.styleChanged = null
+        server?.shutDown()
         server = null
-        ReceiverState.caption.value = null
+        ReceiverState.clear()
         ReceiverState.overlay.value = false
         ReceiverState.code.value = "----"
         ReceiverState.status.value = "Alıcı kapalı"

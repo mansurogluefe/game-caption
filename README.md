@@ -9,23 +9,35 @@ Game Caption, ekrandaki İngilizce oyun altyazılarını telefonda okuyup Türk�
 3. **Kontrol:** **Test altyazısı gönder** ile telefon ve TV’nin aynı Türkçe metni gösterdiğini doğrulayın. TV’de **Tam ekran altyazı** ayrı bir altyazı ekranı açar.
 4. **Xbox Remote Play / başka bir ekran akışı:** Oyunda İngilizce altyazıları açın. Telefonda **Ekranı oku** düğmesine basın, üst katman ve tüm ekran paylaşımı izinlerini verin, ardından oyunun akışına geçin. Yeşil kutuyu kenarından hareket ettirip sağ alt köşesinden boyutlandırın. Durdurmak için uygulamadaki **Durdur** düğmesini veya ekran yakalama bildirimini kullanın.
 5. **Kamera:** **Kamerayı kullan** düğmesine basın ve arka kamerayı altyazıya doğrultun. Yeşil bölgeyi önizleme üzerinde yukarı/aşağı kaydırabilirsiniz. Bu mod telefon uygulaması görünürken çalışır.
-6. **Ses ve görünüm:** Telefon ayarlarından Türkçe sesli okumayı açabilir, okuma hızını ve TV yazı boyutunu değiştirebilirsiniz. TV’de görünüm ayarlarından yazı boyutu, konum ve arka plan opaklığını ayarlayabilirsiniz.
+6. **Ses ve görünüm:** Telefon ayarlarından Türkçe sesli okumayı ve okuma hızını seçin. Telefonda **Ayarlar → TV altyazı görünümü** veya TV’de kumandayla **Görünüm ayarları** üzerinden yazı boyutu/rengi, yatay ve dikey konum, arka plan rengi/opaklığı, en fazla genişlik ve köşe yuvarlaklığı değişir. Üst/alt ve üç hazır stil seçilebilir. TV önizlemeyi gösterir ve son ayarları saklar.
 
-İlk kullanımda İngilizce–Türkçe ML Kit modelini indirmek için internet gerekir. İndirme tamamlandıktan sonra OCR ve çeviri cihazda çalışır. Ses için Android’de Türkçe TTS sesi kurulu olmalıdır.
+İlk kullanımda İngilizce–Türkçe ML Kit modelini indirmek için internet gerekir. Sonrasında OCR ve çeviri cihazda çevrimdışı çalışır; ücretli API, hesap veya abonelik yoktur. TV’ye iletim için iki cihazın aynı yerel ağda olması gerekir; internet gerekmez. Ses için Android’de yerel Türkçe TTS sesi kurulu olmalıdır.
 
-## TV üst katmanı ve sınırlamalar
+## Oyun telefonu, menüler ve akıllı bölgeler
+
+1. **Akıllı bölgeler** altında “Oyun telefonu” adlı bir **Yerinde çeviri** bölgesi ekleyin. Ekran yakalamayı açın ve oyundaki telefonu açın.
+2. Yeşil kutuyu oyun telefonu üzerine taşıyıp sağ alt köşesinden boyutlandırın. Bölge kaydedilir. Oyun telefonunu temsil eden ancak sık değişmeyen bir ekran açıkken, kayan **Referans al** düğmesine dokunun. Görüntünün kendisi değil, yerel bir 12×8 parlaklık/kenar özeti saklanır.
+3. **Otomatik** seçildiğinde uygulama bölgeyi görsel olarak karşılaştırır; birkaç kare üst üste eşleşmeden geçiş yapmaz. Yanlış etkinleşirse eşiği yükseltin; hiç etkinleşmezse düşürün veya yeni referans alın. Kayan bölge düğmesi ve bildirimdeki **Bölge değiştir** düğmesiyle elle seçim de yapılabilir. Aynı anda bir bölge etkindir; otomatik eşleşme yoksa referanssız altyazı alanına dönülür.
+4. Yerinde çeviri, tespit edilen metin bloklarını yaklaşık arka plan/yazı renkleriyle kaplar ve Türkçe metni sığacak boyuta ayarlar. Oyun fontunu, arka plan dokusunu veya metin düzenini birebir kopyalamaz. Telefon kendi çevirisini tekrar okumamak için yakalama anlarında kutuları kısa süre gizler. TV’de konumlar telefon görüntüsünün oranıyla eşlenir; siyah kenarlık, farklı en-boy oranı veya yayın ölçeklemesi hizayı değiştirebilir.
+
+Bu özellik GTA 6’yı veya oyunun telefon açma olayını doğrudan tanımaz. Oyun güncellemeleri, HUD düzeni, animasyonlar, parlaklık ve farklı ekran oranları referansın yeniden alınmasını gerektirebilir. Oyuna özgü ince ayar için farklı ekranları ayrı adlarla kaydedebilirsiniz.
+
+## HDMI modu ve TV sınırlamaları
+
+- TV ana ekranındaki **HDMI modu**, Android TV’nin uygulamaya açık HDMI girişlerini ve bağlantı durumunu listeler. Önce bağlı, sonra beklemedeki girişler denenir; her grupta son elle seçilen giriş önceliklidir. Kumandayla başka giriş seçilebilir. Görüntü açılırsa altyazı ve yerinde kutular Game Caption’ın kendi penceresinde çizilir; üst katman izni gerekmez.
+- Uygulama standart `TvInputManager` ve `TvView` / passthrough URI kullanır. AOSP’de bu API’lere istemci olarak erişmek özel donanım izni gerektirmez; `TV_INPUT_HARDWARE` sistem donanımı yönetimi içindir ve normal APK’ya verilmez. Bu, üreticinin HDMI girişini üçüncü taraf uygulamalara açacağını garanti etmez. Boş liste, kısıtlı içerik veya bağlantı hatasında **Tam ekran altyazıya geç** seçeneği vardır. Bu modda HDMI görüntüsü gösterilmez.
 
 - **Üst katmanı aç**, izin veren TV’lerde altyazıyı diğer Android uygulamalarının üzerinde gösterir. Bazı TV’ler bu izni sunmaz veya HDMI girişinde Android pencerelerini göstermez. Bu APK **HDMI girişinin üzerine altyazı yazmayı garanti etmez**. Tam ekran modu kendi penceresidir; aynı panelde HDMI oyunu ile yan yana veya üst üste görünmeyebilir.
 - Xbox Remote Play görüntüsünü bu uygulama açmaz. Remote Play veya diğer konsol akışını ayrı uygulamada başlatın. Android’in korumalı ekranları MediaProjection’a siyah gelebilir; bu durumda kamera modunu kullanın. Telefon ekranının açık kalması gerekir.
-- Okuma alanını yalnızca altyazıya daraltın. Çok kısa görünen, stilize veya arka planla düşük kontrastlı metinler atlanabilir. Oyun menülerini okumak için alanı o metnin üzerine taşıyabilirsiniz; menülere özel tanıma veya arayüz bindirmesi yoktur.
+- Okuma alanını yalnızca ilgili metne daraltın. Çok kısa görünen, stilize veya arka planla düşük kontrastlı metinler atlanabilir.
 - Bu sürüm Android telefon ve Android TV / Google TV içindir; iOS, Samsung Tizen, LG webOS/tarayıcı, hazır oyun paketleri, abonelik ve sunucu tabanlı AI çevirisi içermez.
 - TV bağlantısı yerel ağda şifrelenmemiş WebSocket kullanır (TCP 8756). Yalnızca güvendiğiniz ağlarda kullanın ve bağlantı noktasını internete açmayın. Görüntüler kaydedilmez veya TV’ye gönderilmez; ağdan eşleştirme, altyazı metni ve görünüm ayarı geçer. Ağ istemcileri yalıtıyorsa otomatik keşif veya bağlantı çalışmaz.
 
 ## Mimari ve derleme
 
 - `phone`: MediaProjection / CameraX → seçili bölge → ML Kit Latin OCR → kararlılık ve yinelenen metin filtresi → ML Kit EN→TR → Compose, Türkçe TTS ve OkHttp.
-- `tv`: NSD ilanı, dört haneli eşleştirme kodu ve WebSocket alıcısı → Compose tam ekran ve isteğe bağlı Android üst katmanı.
-- `shared`: Kotlin serialization mesaj protokolü, NSD/port sabitleri ve birim testleri olan altyazı filtresi.
+- `tv`: NSD ilanı, dört haneli eşleştirme kodu ve WebSocket alıcısı → Compose tam ekran, desteklenen TV’lerde HDMI modu ve isteğe bağlı Android üst katmanı.
+- `shared`: Kotlin serialization mesaj protokolü, altyazı filtresi, bölge eşleştirme ve yazı boyutu hesaplama. Protokol v2 görünüm ayarlarını ve yerinde çeviri kutularını, v3 TV güncelleme dosyasını taşır; v1 ile eşleşmede metin ve yazı boyutu çalışmaya devam eder.
 
 JDK 17 ve Android SDK Platform 35 ile depo kökünden (Gradle eksik Build-Tools paketini kurabilir):
 
@@ -34,3 +46,21 @@ JDK 17 ve Android SDK Platform 35 ile depo kökünden (Gradle eksik Build-Tools 
 ```
 
 APK’lar: `phone/build/outputs/apk/debug/phone-debug.apk` ve `tv/build/outputs/apk/debug/tv-debug.apk`. Minimum Android API 24’tür.
+
+## Bilgisayardan yetkili kurulum
+
+1. Bilgisayarınıza [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) kurun ve `adb` komutunun PATH üzerinde olduğunu doğrulayın. APK’ları yukarıdaki yollarda bulundurun.
+2. TV’de geliştirici seçeneklerinden USB/ağ veya kablosuz hata ayıklamayı açın; bilgisayarın bağlantısını **cihazda onaylayın**. TV’nin gösterdiği IP ve bağlantı portunu kullanın. Kablosuz hata ayıklamada cihaz eşleştirme istiyorsa önce `adb pair IP:EŞLEŞTİRME_PORTU` çalıştırın; kurulumda ayrı **bağlantı portu** kullanılır. Telefonda USB ile bağlanıp `adb devices` çıktısındaki seri numarasıyla ya da yetkilendirilmiş kablosuz bağlantıyla kurabilirsiniz.
+3. macOS/Linux: `bash scripts/install.sh --tv 192.168.1.40:5555 --phone TELEFON_SERİ_NO`
+   Windows PowerShell: `.\scripts\install.ps1 -Tv 192.168.1.40:5555 -Phone TELEFON_SERİ_NO`
+   Yalnız bir cihaza kurmak için diğer parametreyi vermeyin. Açıkça isterseniz `--overlay` / `-Overlay`, `--camera` / `-Camera`, `--notifications` / `-Notifications` seçenekleriyle ilgili izinleri denetimli olarak verebilirsiniz. Android ekran paylaşımı onayı atlanmaz; her yeni ekran yakalamada Android’in onayını verin. Kurulumdan sonra kablosuz hata ayıklamayı kapatın. Kurulum betikleri cihazın iznini veya üretici kısıtlarını aşmaz.
+
+ADB açılamıyorsa ve TV bilinmeyen uygulama kurulumuna izin veriyorsa [Downloader by AFTVnews](https://play.google.com/store/apps/details?id=com.esaba.downloader) ile yayımlanmış **doğrudan TV APK HTTPS bağlantısı** açılabilir. TV bu yükleme yöntemini de engelliyorsa, uygulama bu kısıtlamayı aşamaz.
+
+## Uygulama içinden güncelleme
+
+- İlk kurulumda aynı dağıtım imzasıyla oluşturulmuş **release** APK kullanın. Debug ve release imzaları farklıdır; debug kurulumundan release'e geçerken eski uygulamayı kaldırmak gerekir ve yerel ayarlar silinebilir.
+- Telefon ve TV ana ekranı açıldığında ve açık kaldığı sürece 6 saatte bir HTTPS manifestini kontrol eder. Yeni sürüm varsa **Güncelleme var** görünür. Android isterse Game Caption için **Bilinmeyen uygulama yükleme** iznini verin ve sistem kurulumunu onaylayın. Bazı üreticiler bunu kısıtlayabilir. Çeviri, güncelleme sunucusu kapalıyken de çevrimdışı çalışır.
+- TV internete çıkamıyorsa ama telefonla aynı yerel ağdaysa: eşleştirin, telefonda **Ayarlar → TV güncellemesini gönder** seçin. Telefon APK’yı indirir ve yerel ağdan TV’ye gönderir. TV ana ekranda dosyanın kurulumu için onay ister; bu yöntem de TV’nin Android izinlerini atlamaz.
+- `gradle.properties` içindeki `UPDATE_MANIFEST_URL` örnek GitHub adresi varsayılan olarak devre dışıdır. Gerçek GitHub Releases veya başka HTTPS adresi belirlenip APK’lar ve manifest orada yayımlanmadan internetten güncelleme yapılamaz.
+- Linux/macOS üzerinde JDK, Android SDK ve Python 3 ile: `bash scripts/release.sh 3 0.3.0 https://github.com/OWNER/REPO/releases/latest/download https://github.com/OWNER/REPO/releases/latest/download/game-caption-updates.json`. Her sürümde kodu artırın. İsteğe bağlı `GAME_CAPTION_RELEASE_NOTES` değişkenini verin. `build/release/3` içindeki iki APK ve JSON’u yayımlayın. Betik ilk çalışmada `~/.android-keys/game-caption.p12` anahtarı oluşturur, sonraki çalışmalarda aynısını kullanır. Anahtarı ve parolasını güvenli şekilde yedekleyin; depoya eklemeyin. APK’lar SHA-256, paket adı, daha yüksek sürüm kodu ve kurulu uygulamanın imzasına göre doğrulanır.
