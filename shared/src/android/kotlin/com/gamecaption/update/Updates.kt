@@ -39,6 +39,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 object UpdateFiles {
+    @Suppress("DEPRECATION")
+    fun installedVersion(context: Context): Int = context.packageManager.getPackageInfo(context.packageName, 0)
+        .let { if (Build.VERSION.SDK_INT >= 28) it.longVersionCode.toInt() else it.versionCode }
+
     private fun <T> fetch(url: String, consume: (InputStream) -> T): T {
         var target = url
         repeat(6) {
@@ -158,9 +162,10 @@ class InstallResult : BroadcastReceiver() {
 data class LocalUpdate(val file: File, val update: AppUpdate)
 
 @Composable
-fun UpdatePrompt(url: String, current: Int, tv: Boolean, local: LocalUpdate? = null,
+fun UpdatePrompt(url: String, tv: Boolean, local: LocalUpdate? = null,
     clearLocal: () -> Unit = {}) {
     val context = LocalContext.current
+    val current = remember(context) { UpdateFiles.installedVersion(context) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     val scope = rememberCoroutineScope()
     var online by remember { mutableStateOf<AppUpdate?>(null) }
@@ -176,7 +181,7 @@ fun UpdatePrompt(url: String, current: Int, tv: Boolean, local: LocalUpdate? = n
                 try {
                     online = withContext(Dispatchers.IO) {
                         val manifest = UpdateFiles.manifest(url)
-                        (if (tv) manifest.tv else manifest.phone).takeIf { it.versionCode > current }
+                        manifest.select(tv, Build.SUPPORTED_ABIS.toList())?.takeIf { it.versionCode > current }
                     }
                 } catch (cancel: CancellationException) {
                     throw cancel

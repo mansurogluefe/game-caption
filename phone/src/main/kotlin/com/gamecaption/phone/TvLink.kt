@@ -22,6 +22,7 @@ import com.gamecaption.shared.TvUpdateFinish
 import com.gamecaption.shared.TvUpdateOffer
 import com.gamecaption.shared.TvUpdateStatus
 import com.gamecaption.shared.TvUpdateSupport
+import com.gamecaption.shared.TvUpdateTarget
 import com.gamecaption.shared.TvRegions
 import java.io.File
 import kotlinx.coroutines.channels.Channel
@@ -48,6 +49,8 @@ internal class TvLink(context: Context) {
     val paired = MutableStateFlow(false)
     val style = MutableStateFlow(CaptionStyle.classic)
     val supportsTvUpdate = MutableStateFlow(false)
+    var tvUpdateTarget: TvUpdateTarget? = null
+        private set
     val tvRegions = MutableStateFlow<TvRegions?>(null)
     private var updateReplies: Channel<String>? = null
     private var supportsV2 = false
@@ -153,6 +156,7 @@ internal class TvLink(context: Context) {
                             style.value = message.style.safe()
                         }
                         TvUpdateSupport -> if (paired.value) supportsTvUpdate.value = true
+                        is TvUpdateTarget -> if (paired.value) tvUpdateTarget = message
                         is TvRegions -> if (paired.value && message.valid()) tvRegions.value = message
                         is TvUpdateStatus -> updateReplies?.trySend(message.stage)
                         else -> Unit
@@ -175,6 +179,7 @@ internal class TvLink(context: Context) {
                     socket = null
                     paired.value = false
                     supportsTvUpdate.value = false
+                    tvUpdateTarget = null
                     tvRegions.value = null
                     updateReplies?.close()
                     status.value = label
@@ -188,6 +193,7 @@ internal class TvLink(context: Context) {
         socket = null
         paired.value = false
         supportsTvUpdate.value = false
+        tvUpdateTarget = null
         tvRegions.value = null
         updateReplies?.close()
         supportsV2 = false

@@ -81,6 +81,7 @@ internal class CaptionServer(
                     connection.send(Protocol.encode(Paired))
                     publishStyle(ReceiverState.style.value)
                     if (version >= 3) connection.send(Protocol.encode(TvUpdateSupport))
+                    if (version >= 5) connection.send(Protocol.encode(updates.target))
                     publishRegions(TvRegionState.config.value)
                     ReceiverState.status.value = "Telefon bağlandı"
                 }

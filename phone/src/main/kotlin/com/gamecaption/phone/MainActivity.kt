@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
             )) {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     GameCaptionHome(engine, ::startScreen, ::requestCamera, ::stopCapture)
-                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.VERSION_CODE, tv = false)
+                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, tv = false)
                 }
             }
         }
@@ -295,7 +295,18 @@ private fun TvUpdateButton(link: TvLink) {
         status = "TV güncellemesi hazırlanıyor…"
         scope.launch {
             try {
-                val update = withContext(Dispatchers.IO) { UpdateFiles.manifest(url).tv }
+                val target = link.tvUpdateTarget
+                val update = withContext(Dispatchers.IO) {
+                    UpdateFiles.manifest(url).select(tv = true, target?.supportedAbis.orEmpty())
+                }
+                if (update == null) {
+                    status = "TV için uyumlu APK bulunamadı. Eski sürüm kullanıyorsanız ilk güncellemeyi elle kurun."
+                    return@launch
+                }
+                if (target != null && update.versionCode <= target.versionCode) {
+                    status = "TV güncel."
+                    return@launch
+                }
                 val file = withContext(Dispatchers.IO) { UpdateFiles.download(context, update) }
                 try {
                     link.pushUpdate(update, file)

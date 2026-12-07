@@ -39,6 +39,12 @@ class ProtocolTest {
     }
 
     @Test
+    fun tvUpdateTargetRoundTripsWithInstalledVersionAndAbis() {
+        val target = TvUpdateTarget(listOf("armeabi-v7a"), 51)
+        assertEquals(target, Protocol.decode(Protocol.encode(target)))
+    }
+
+    @Test
     fun tvRegionEditsKeepCoordinatesInBoundsAndRoundTrip() {
         val settings = TvRegions.initial.add("Oyun telefonu")
         val edited = settings.edit(checkNotNull(settings.current).adjust(dx = 1f, dh = -1f))

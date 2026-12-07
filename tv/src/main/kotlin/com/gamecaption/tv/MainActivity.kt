@@ -54,7 +54,7 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                     ReceiverHome(::toggleOverlay, ::startReceiver, ::stopReceiver)
                     val update by ReceiverState.update.collectAsStateWithLifecycle()
-                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, BuildConfig.VERSION_CODE, tv = true, local = update) {
+                    UpdatePrompt(BuildConfig.UPDATE_MANIFEST_URL, tv = true, local = update) {
                         update?.file?.delete()
                         if (ReceiverState.update.value == update) ReceiverState.update.value = null
                     }

@@ -4,3 +4,9 @@
 **/build/
 local.properties
 *.iml
+.android-keys/
+*.p12
+*.jks
+*.keystore
+*.pass
+*.apk

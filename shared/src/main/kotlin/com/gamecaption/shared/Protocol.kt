@@ -6,7 +6,7 @@ import kotlinx.serialization.json.Json
 
 const val SERVICE_TYPE = "_gamecaption._tcp."
 const val DEFAULT_PORT = 8756
-const val PROTOCOL_VERSION = 4
+const val PROTOCOL_VERSION = 5
 const val LAN_UPDATE_CHUNK = 4096
 const val MIN_FONT_SIZE = 18
 const val MAX_FONT_SIZE = 64
@@ -64,6 +64,10 @@ data class TranslatedBox(val area: RegionBounds, val text: String, val foregroun
 @Serializable
 @SerialName("tv_update_support")
 data object TvUpdateSupport : Message
+
+@Serializable
+@SerialName("tv_update_target")
+data class TvUpdateTarget(val supportedAbis: List<String>, val versionCode: Int) : Message
 
 @Serializable
 @SerialName("tv_update_offer")

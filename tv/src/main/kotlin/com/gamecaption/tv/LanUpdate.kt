@@ -1,9 +1,11 @@
 package com.gamecaption.tv
 
 import android.content.Context
+import android.os.Build
 import com.gamecaption.shared.LAN_UPDATE_CHUNK
 import com.gamecaption.shared.MAX_UPDATE_BYTES
 import com.gamecaption.shared.TvUpdateOffer
+import com.gamecaption.shared.TvUpdateTarget
 import com.gamecaption.update.LocalUpdate
 import com.gamecaption.update.UpdateFiles
 import java.io.File
@@ -12,6 +14,8 @@ import java.nio.ByteBuffer
 import java.security.MessageDigest
 
 internal class LanUpdate(private val context: Context) {
+    val target = TvUpdateTarget(Build.SUPPORTED_ABIS.toList(), UpdateFiles.installedVersion(context))
+
     private data class Transfer(val offer: TvUpdateOffer, val file: File, val output: OutputStream,
         val digest: MessageDigest, var received: Long = 0)
 
@@ -20,7 +24,7 @@ internal class LanUpdate(private val context: Context) {
     @Synchronized
     fun begin(offer: TvUpdateOffer): Boolean {
         if (transfer != null || ReceiverState.update.value != null || !offer.update.valid() ||
-            offer.update.versionCode <= BuildConfig.VERSION_CODE || offer.size !in 1..MAX_UPDATE_BYTES ||
+            offer.update.versionCode <= target.versionCode || offer.size !in 1..MAX_UPDATE_BYTES ||
             offer.size > context.cacheDir.usableSpace) return false
         return runCatching {
             val digest = MessageDigest.getInstance("SHA-256")

@@ -14,11 +14,24 @@ data class AppUpdate(val versionCode: Int, val versionName: String, val apkUrl: 
 }
 
 @Serializable
-data class UpdateManifest(val phone: AppUpdate, val tv: AppUpdate) {
+data class AbiUpdates(val phone: AppUpdate, val tv: AppUpdate) {
+    fun valid() = phone.valid() && tv.valid()
+}
+
+@Serializable
+data class UpdateManifest(val phone: AppUpdate? = null, val tv: AppUpdate? = null,
+    val byAbi: Map<String, AbiUpdates> = emptyMap()) {
+    fun select(tv: Boolean, supportedAbis: List<String>): AppUpdate? {
+        if (byAbi.isEmpty()) return if (tv) this.tv else phone
+        val match = supportedAbis.firstNotNullOfOrNull(byAbi::get) ?: return null
+        return if (tv) match.tv else match.phone
+    }
+
     companion object {
         private val json = Json { ignoreUnknownKeys = true }
         fun parse(text: String) = json.decodeFromString<UpdateManifest>(text).also {
-            require(it.phone.valid() && it.tv.valid())
+            if (it.byAbi.isEmpty()) require(it.phone?.valid() == true && it.tv?.valid() == true)
+            else require(it.byAbi.values.all(AbiUpdates::valid))
         }
     }
 }
