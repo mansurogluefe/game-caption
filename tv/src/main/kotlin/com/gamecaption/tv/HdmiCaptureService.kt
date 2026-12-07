@@ -16,6 +16,7 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.math.roundToInt
 
@@ -23,8 +24,14 @@ internal class HdmiCaptureService : Service() {
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
     private var reader: ImageReader? = null
+    private var stopReason = "service_destroyed"
     private val callback = object : MediaProjection.Callback() {
-        override fun onStop() = stopSelf()
+        override fun onStop() {
+            stopReason = "MediaProjection.Callback.onStop (Android did not provide a reason)"
+            Log.w(HDMI_LOG_TAG, "mode=MediaProjection stop=$stopReason; no automatic PixelCopy fallback")
+            failure.value = "Android ekran paylaşımını durdurdu. Yeniden başlatabilir veya PixelCopy’yi elle seçebilirsiniz."
+            stopSelf()
+        }
     }
 
     override fun onBind(intent: Intent?) = null
@@ -47,11 +54,18 @@ internal class HdmiCaptureService : Service() {
             display = requireNotNull(source.createVirtualDisplay("Game Caption HDMI", width, height, metrics.densityDpi,
                 DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, input.surface, null, null))
             active.value = this
-        } catch (_: RuntimeException) {
+            Log.i(HDMI_LOG_TAG, "mode=MediaProjection started display=${width}x$height")
+        } catch (error: RuntimeException) {
+            stopReason = "startup_failed"
+            Log.w(HDMI_LOG_TAG, "mode=MediaProjection start failed; no automatic PixelCopy fallback", error)
             failure.value = "TV ekran paylaşımı başlatılamadı."
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    fun noteStop(reason: String) {
+        stopReason = reason
     }
 
     fun drain() {
@@ -88,6 +102,7 @@ internal class HdmiCaptureService : Service() {
     }
 
     override fun onDestroy() {
+        Log.i(HDMI_LOG_TAG, "mode=MediaProjection service cleanup reason=$stopReason")
         if (active.value === this) active.value = null
         display?.release()
         reader?.close()

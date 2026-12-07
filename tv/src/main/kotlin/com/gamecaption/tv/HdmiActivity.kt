@@ -15,6 +15,7 @@ import android.os.Bundle
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.WindowManager
 import android.view.PixelCopy
 import android.view.SurfaceView
@@ -48,6 +49,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.gamecaption.shared.TV_AUTO_REGION
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
@@ -62,17 +64,22 @@ internal class HdmiActivity : ComponentActivity() {
             HdmiCaptureService.failure.value = null
             ContextCompat.startForegroundService(this, intent)
             mode = CaptureMode.PROJECTION
-        } else notice = "Ekran paylaşımı onaylanmadı. TV görüntü kopyalamayı deneyebilirsiniz."
+        } else {
+            Log.w(HDMI_LOG_TAG, "mode=MediaProjection consent canceled result=${result.resultCode}; no automatic PixelCopy fallback")
+            notice = "Ekran paylaşımı onaylanmadı. PixelCopy’yi elle deneyebilirsiniz."
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         TvRegionState.load(this)
+        if (HdmiCaptureService.active.value != null) mode = CaptureMode.PROJECTION
         ContextCompat.startForegroundService(this, Intent(this, ReceiverService::class.java))
         setContent {
             MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF8BF2AC))) {
-                HdmiScreen(this, mode, notice, ::requestCapture, ::pixelMode, ::stopCapture, ::finish)
+                HdmiScreen(this, mode, notice, ::requestCapture, ::pixelMode, { stopCapture("user_stop") },
+                    { reason -> mode = CaptureMode.OFF; notice = reason }, ::finish)
             }
         }
     }
@@ -86,24 +93,31 @@ internal class HdmiActivity : ComponentActivity() {
             else manager.createScreenCaptureIntent())
         }.isSuccess
         if (!launched) {
-            notice = "TV ekran paylaşım ekranı yok; görüntü kopyalama deneniyor."
-            pixelMode()
+            Log.w(HDMI_LOG_TAG, "mode=MediaProjection consent activity unavailable; no automatic PixelCopy fallback")
+            notice = "TV ekran paylaşım ekranı yok. PixelCopy’yi elle deneyebilirsiniz."
         }
     }
 
     private fun pixelMode() {
-        stopService(Intent(this, HdmiCaptureService::class.java))
+        stopCapture("user_selected_PixelCopy")
+        Log.i(HDMI_LOG_TAG, "mode=PixelCopy started by user")
         mode = CaptureMode.PIXEL
     }
 
-    private fun stopCapture() {
-        stopService(Intent(this, HdmiCaptureService::class.java))
+    private fun stopCapture(reason: String) {
+        if (mode == CaptureMode.PROJECTION) {
+            Log.i(HDMI_LOG_TAG, "mode=MediaProjection app requested stop reason=$reason")
+            HdmiCaptureService.active.value?.noteStop(reason)
+            stopService(Intent(this, HdmiCaptureService::class.java))
+        } else if (mode == CaptureMode.PIXEL) {
+            Log.i(HDMI_LOG_TAG, "mode=PixelCopy stopped reason=$reason")
+        }
         mode = CaptureMode.OFF
         notice = null
     }
 
     override fun onDestroy() {
-        stopCapture()
+        if (isFinishing) stopCapture("activity_finished")
         super.onDestroy()
     }
 }
@@ -121,7 +135,7 @@ private data class HdmiInput(val id: String, val name: String, val state: Int) {
 
 @Composable
 private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String?, start: () -> Unit,
-    pixelMode: () -> Unit, stop: () -> Unit, back: () -> Unit) {
+    pixelMode: () -> Unit, stop: () -> Unit, projectionStopped: (String) -> Unit, back: () -> Unit) {
     val context = LocalContext.current
     val manager = remember { context.getSystemService(TvInputManager::class.java) }
     val prefs = remember { context.getSharedPreferences("receiver", Context.MODE_PRIVATE) }
@@ -152,6 +166,12 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
     val localStatus = translator?.status?.collectAsStateWithLifecycle()?.value
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     var captureStatus by remember { mutableStateOf<String?>(null) }
+    var fullScreen by remember { mutableStateOf(false) }
+    var diagnosticStatus by remember { mutableStateOf<String?>(null) }
+    var savingDiagnostics by remember { mutableStateOf(false) }
+    val diagnostics = remember { HdmiDiagnostics() }
+    val scope = rememberCoroutineScope()
+    DisposableEffect(diagnostics) { onDispose { diagnostics.close() } }
 
     fun refresh() {
         inputs = runCatching {
@@ -203,10 +223,11 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
         } else error = "Bu TV HDMI görüntüsünü bu uygulamaya açmadı."
         if (error != null) tuning = false
     }
-    LaunchedEffect(mode, translator, view, projection, projectionFailure, videoAvailable, listOpen, settings, fallback, menuVisible) {
+    LaunchedEffect(mode, translator, view, projection, projectionFailure, videoAvailable, listOpen, settings, fallback, menuVisible, fullScreen) {
         if (mode == CaptureMode.PROJECTION && projectionFailure != null) {
-            captureStatus = projectionFailure
-            pixelMode()
+            captureStatus = null
+            menuVisible = true
+            projectionStopped(checkNotNull(projectionFailure))
             return@LaunchedEffect
         }
         val worker = translator ?: return@LaunchedEffect
@@ -215,13 +236,15 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
             (mode == CaptureMode.PROJECTION && projection == null)) return@LaunchedEffect
         worker.reset()
         var unavailable = 0
+        val source = if (mode == CaptureMode.PROJECTION) "MediaProjection" else "PixelCopy"
         lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            while (true) {
-                if (worker.wantsFrame()) {
+            Log.i(HDMI_LOG_TAG, "mode=$source frame sampling resumed fullScreen=$fullScreen")
+            try {
+                while (true) {
                     val surface = video.videoSurface()
-                    val needsCleanWindow = mode == CaptureMode.PROJECTION || surface == null
                     val bitmap = try {
-                        if (needsCleanWindow) {
+                        if (mode == CaptureMode.PROJECTION &&
+                            (worker.subtitle.value != null || worker.regions.value != null)) {
                             projection?.drain()
                             suppressLayer = true
                             delay(130)
@@ -229,8 +252,10 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
                         when (mode) {
                             CaptureMode.PROJECTION -> projection?.frame()
                             CaptureMode.PIXEL -> copyVideo(activity.window, video, surface) {
-                                suppressLayer = true
-                                delay(130)
+                                if (worker.subtitle.value != null || worker.regions.value != null) {
+                                    suppressLayer = true
+                                    delay(130)
+                                }
                             }
                             CaptureMode.OFF -> null
                         }
@@ -238,23 +263,20 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
                         suppressLayer = false
                     }
                     if (bitmap == null || !bitmap.hasVideo()) {
-                        bitmap?.recycle()
-                        if (++unavailable >= 3) {
+                        if (++unavailable == 3) {
                             worker.reset()
-                            captureStatus = if (mode == CaptureMode.PROJECTION) "Ekran paylaşımı görüntü vermedi; PixelCopy deneniyor."
-                                else "HDMI görüntüsü OCR için kopyalanamadı veya ekran karanlık."
-                            if (mode == CaptureMode.PROJECTION) {
-                                pixelMode()
-                                return@repeatOnLifecycle
-                            }
+                            Log.w(HDMI_LOG_TAG, "mode=$source three samples missing or dark; capture continues; no automatic fallback")
+                            captureStatus = "$source: kare alınamadı veya görüntü karanlık. Yakalama sürüyor."
                         }
                     } else {
                         unavailable = 0
-                        captureStatus = if (mode == CaptureMode.PROJECTION) "Kaynak: ekran paylaşımı" else "Kaynak: PixelCopy"
-                        worker.offer(bitmap)
+                        captureStatus = "Kaynak: $source"
                     }
+                    if (bitmap != null) worker.offer(bitmap, diagnostics.record(source, bitmap), fullScreen, diagnostics)
+                    delay(500)
                 }
-                delay(500)
+            } finally {
+                Log.i(HDMI_LOG_TAG, "mode=$source frame sampling paused (menu, lifecycle, or capture state changed)")
             }
         }
     }
@@ -353,20 +375,33 @@ private fun HdmiScreen(activity: HdmiActivity, mode: CaptureMode, notice: String
                         } else {
                             TvButton("Oyuna dön", { settings = false; menuVisible = false })
                             TvButton("TV çevirisini durdur", stop)
+                            if (mode == CaptureMode.PROJECTION) {
+                                TvButton("PixelCopy’ye elle geç", { pixelMode(); settings = false; menuVisible = false })
+                            }
                         }
+                        TvButton(if (fullScreen) "Tüm ekranı tara: açık" else "Tüm ekranı tara", { fullScreen = !fullScreen })
                         TvButton(if (settings) "Bölge ayarlarını kapat" else "TV bölge ve altyazı ayarları",
                             { settings = !settings })
                         if (settings) {
                             HdmiRegionControls(config, { TvRegionState.set(context, it) }) {
                                 TvRegionState.reference.value = it
                                 settings = false
-                                menuVisible = false
-                                if (mode == CaptureMode.OFF) pixelMode()
+                                if (mode == CaptureMode.OFF) diagnosticStatus = "Referans için önce TV çevirisini başlatın."
+                                else menuVisible = false
                             }
                             TvStyleControls(style) { ReceiverState.changeStyle(context, it) }
                         }
                     }
-                    listOfNotNull(notice, localStatus, captureStatus).forEach { Text(it, color = Color.White) }
+                    TvButton("Teşhis: kareyi kaydet", {
+                        if (!savingDiagnostics) {
+                            savingDiagnostics = true
+                            scope.launch {
+                                diagnosticStatus = diagnostics.save(context)
+                                savingDiagnostics = false
+                            }
+                        }
+                    })
+                    listOfNotNull(notice, localStatus, captureStatus, diagnosticStatus).forEach { Text(it, color = Color.White) }
                     if (tuning) Text("HDMI görüntüsü bekleniyor…", color = Color.White)
                     error?.let {
                         Text(it, color = Color.White)
@@ -439,15 +474,19 @@ private suspend fun copyVideo(window: android.view.Window, view: View, surface: 
                 continuation.resume(null)
             }
         }
-    if (surface != null) {
-        val bitmap = copy { image, callback, handler -> PixelCopy.request(surface, image, callback, handler) }
-        if (bitmap?.hasVideo() == true) return bitmap
-        bitmap?.recycle()
+    val surfaceFrame = surface?.let { copy { image, callback, handler -> PixelCopy.request(it, image, callback, handler) } }
+    if (surfaceFrame?.hasVideo() == true || Build.VERSION.SDK_INT < 26) return surfaceFrame
+    var keepSurface = false
+    try {
+        hide()
+        val pos = IntArray(2)
+        view.getLocationInWindow(pos)
+        val crop = Rect(pos[0], pos[1], pos[0] + view.width, pos[1] + view.height)
+        val windowFrame = copy { image, callback, handler -> PixelCopy.request(window, crop, image, callback, handler) }
+        if (windowFrame != null) return windowFrame
+        keepSurface = true
+        return surfaceFrame
+    } finally {
+        if (!keepSurface) surfaceFrame?.recycle()
     }
-    if (Build.VERSION.SDK_INT < 26) return null
-    hide()
-    val pos = IntArray(2)
-    view.getLocationInWindow(pos)
-    val crop = Rect(pos[0], pos[1], pos[0] + view.width, pos[1] + view.height)
-    return copy { image, callback, handler -> PixelCopy.request(window, crop, image, callback, handler) }
 }

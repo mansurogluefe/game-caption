@@ -3,6 +3,7 @@ package com.gamecaption.tv
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.util.Log
 import androidx.core.content.ContextCompat
 import com.gamecaption.shared.RegionBounds
 import com.gamecaption.shared.RegionMatcher
@@ -20,6 +21,11 @@ import com.gamecaption.update.luminance
 import com.gamecaption.update.sampleRegionSignature
 import com.gamecaption.update.sampledColors
 import kotlinx.coroutines.flow.MutableStateFlow
+
+private val fullScreenRegion = TvRegion("full", "Tüm ekranı tara", RegionBounds(0f, 0f, 1f, 1f))
+
+internal fun diagnosticRegion(fullScreen: Boolean, selected: () -> TvRegion?): TvRegion? =
+    if (fullScreen) fullScreenRegion else selected()
 
 internal class HdmiTranslator(private val context: Context) {
     private val engine = OnDeviceText()
@@ -48,11 +54,9 @@ internal class HdmiTranslator(private val context: Context) {
         }
     }
 
-    fun wantsFrame() = !closed && !busy && (ready || TvRegionState.reference.value != null)
-
-    fun offer(frame: Bitmap) {
+    fun offer(frame: Bitmap, frameNumber: Long, fullScreen: Boolean, diagnostics: HdmiDiagnostics) {
         try {
-            if (!wantsFrame()) return
+            if (closed) return
             val next = TvRegionState.config.value
             if (config != next) {
                 config = next
@@ -71,33 +75,42 @@ internal class HdmiTranslator(private val context: Context) {
                     status.value = "Referans kaydedildi: ${it.name}"
                 }
             }
-            val region = if (next.selected == TV_AUTO_REGION) {
-                val id = matcher.update(next.regions.mapNotNull {
-                    val points = references[it.id]?.takeIf { points -> points.isNotEmpty() } ?: return@mapNotNull null
-                    RegionScore(it.id, regionSimilarity(points, sampleRegionSignature(frame, area(it))), it.threshold)
-                })
-                next.regions.firstOrNull { it.id == id } ?: next.regions.firstOrNull { !it.inPlace && references[it.id].isNullOrEmpty() }
-            } else next.current
+            val region = diagnosticRegion(fullScreen) {
+                if (next.selected == TV_AUTO_REGION) {
+                    val id = matcher.update(next.regions.mapNotNull {
+                        val points = references[it.id]?.takeIf { points -> points.isNotEmpty() } ?: return@mapNotNull null
+                        RegionScore(it.id, regionSimilarity(points, sampleRegionSignature(frame, area(it))), it.threshold)
+                    })
+                    next.regions.firstOrNull { it.id == id } ?: next.regions.firstOrNull { !it.inPlace && references[it.id].isNullOrEmpty() }
+                } else next.current
+            }
             if (region != lastRegion) {
                 reset()
                 lastRegion = region
             }
-            if (region == null || !ready) return
+            if (region == null) return
             val rect = area(region)
             if (rect.width() < 4 || rect.height() < 4) return
+            diagnostics.setCrop(rect)
+            if (!ready || busy) return
             val crop = Bitmap.createBitmap(frame, rect.left, rect.top, rect.width(), rect.height())
                 .let { if (it === frame) frame.copy(Bitmap.Config.ARGB_8888, false) else it }
-            process(crop, region, frame.width.toFloat() / frame.height)
+            process(crop, region, frame.width.toFloat() / frame.height, frameNumber)
         } finally {
             frame.recycle()
         }
     }
 
-    private fun process(crop: Bitmap, region: TvRegion, ratio: Float) {
+    private fun process(crop: Bitmap, region: TvRegion, ratio: Float, frameNumber: Long) {
         val token = generation
         busy = true
         engine.recognize(crop).addOnCompleteListener(main) { task ->
             try {
+                if (task.isSuccessful) {
+                    Log.i(HDMI_LOG_TAG, "frame=$frameNumber region=${region.id} crop=${crop.width}x${crop.height} ocrTextLength=${task.result.text.length}")
+                } else {
+                    Log.w(HDMI_LOG_TAG, "frame=$frameNumber region=${region.id} OCR failed", task.exception)
+                }
                 if (closed || token != generation || !task.isSuccessful) {
                     busy = false
                     return@addOnCompleteListener
